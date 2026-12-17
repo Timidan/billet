@@ -12,8 +12,8 @@ export const url = 'https://soroban-testnet.stellar.org';
 export const server = new rpc.Server(url, { timeout: 20_000 });
 // Retry this client's reads before getAccount can turn a failed request into "not found".
 const { adapter } = server.httpClient.defaults;
-server.httpClient.defaults.adapter = request => request.data.method === 'sendTransaction'
-  ? adapter(request) : retryTransient(() => adapter(request));
+server.httpClient.defaults.adapter = request => /^(get|simulate)/.test(request.data?.method)
+  ? retryTransient(() => adapter(request)) : adapter(request);
 const timeout = 120;
 export const explorer = hash => 'https://stellar.expert/explorer/testnet/tx/' + hash;
 export const address = id => new Address(id).toScVal();

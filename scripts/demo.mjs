@@ -42,7 +42,11 @@ async function fund(id) {
     return fetch('https://friendbot.stellar.org/?addr=' + id, { signal: AbortSignal.timeout(60_000) });
   });
   if (!response) return null;
-  if (!response.ok) throw new Error('Friendbot ' + response.status + ' ' + await response.text());
+  if (!response.ok) {
+    const detail = await response.text();
+    if (response.status === 400 && detail.includes('createAccountAlreadyExist') && await server.getAccount(id)) return null;
+    throw new Error('Friendbot ' + response.status + ' ' + detail);
+  }
   const { hash } = await response.json();
   const result = await server.pollTransaction(hash, { attempts: 30, sleepStrategy: () => 1000 });
   assert.equal(result.status, 'SUCCESS', 'Friendbot funding ' + id);
