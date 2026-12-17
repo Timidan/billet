@@ -6,9 +6,14 @@ import {
   Account, Address, Contract, Networks, TransactionBuilder, nativeToScVal, rpc, scValToNative,
 } from '@stellar/stellar-sdk';
 import { reconcile } from './reconcile.mjs';
+import { retryTransient } from './stellar.mjs';
 
 export const url = 'https://soroban-testnet.stellar.org';
-export const server = new rpc.Server(url);
+export const server = new rpc.Server(url, { timeout: 20_000 });
+// Retry this client's reads before getAccount can turn a failed request into "not found".
+const { adapter } = server.httpClient.defaults;
+server.httpClient.defaults.adapter = request => request.data.method === 'sendTransaction'
+  ? adapter(request) : retryTransient(() => adapter(request));
 const timeout = 120;
 export const explorer = hash => 'https://stellar.expert/explorer/testnet/tx/' + hash;
 export const address = id => new Address(id).toScVal();
@@ -39,13 +44,22 @@ export async function submit(key, operation, classic = false, beforeSend) {
   let tx = transaction(account, [operation].flat());
   if (!classic) tx = await server.prepareTransaction(tx);
   tx.sign(key);
-  beforeSend?.(Buffer.from(tx.hash()).toString('hex'), Number(tx.timeBounds.maxTime));
-  const sent = await server.sendTransaction(tx);
+  const hash = Buffer.from(tx.hash()).toString('hex');
+  beforeSend?.(hash, Number(tx.timeBounds.maxTime));
+  const sent = await retryTransient(async attempt => {
+    // The original response may have been lost after inclusion. Only reuse this signed envelope.
+    if (attempt) {
+      const known = await server.getTransaction(hash);
+      if (known.status !== 'NOT_FOUND') return known;
+    }
+    return server.sendTransaction(tx);
+  });
+  if (sent.status === 'SUCCESS') return sent;
   if (!['PENDING', 'DUPLICATE'].includes(sent.status)) {
-    throw new Error(`Submission ${sent.status} ${sent.hash} ${sent.errorResult?.toXdr('base64') ?? ''}`);
+    throw new Error(`Submission ${sent.status} ${hash} ${sent.errorResult?.toXdr('base64') ?? ''}`);
   }
-  const result = await server.pollTransaction(sent.hash, { attempts: 60, sleepStrategy: () => 1000 });
-  assert.equal(result.status, 'SUCCESS', sent.hash + ' ' + result.status);
+  const result = await server.pollTransaction(hash, { attempts: 60, sleepStrategy: () => 1000 });
+  assert.equal(result.status, 'SUCCESS', hash + ' ' + result.status);
   return result;
 }
 

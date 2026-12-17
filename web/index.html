@@ -26,8 +26,9 @@
     <div class="overview">
       <div><p>Treasury balance</p><div class="amount"><strong id="balance"></strong> <span id="currency"></span></div><p id="reserve" hidden></p></div>
       <button id="more" class="quiet" aria-expanded="false">Details</button>
-      <div class="split"><p>Next distribution</p><div id="legs"></div></div>
-      <div class="actions"><button data-post="reconcile"><svg class="icon"><use href="#refresh"/></svg>Reconcile</button><button data-post="demo/distribute" class="primary" id="distribute">Distribute</button></div>
+      <div class="split"><p>Next distribution · <span id="version"></span></p><div id="legs"></div></div>
+      <div class="actions"><button data-post="reconcile"><svg class="icon"><use href="#refresh"/></svg>Reconcile</button><button data-post="demo/distribute" class="primary" id="distribute" aria-describedby="terms">Distribute</button></div>
+      <p id="terms" hidden>On-chain, anyone can distribute the available balance at these fixed shares. It includes partial, unmatched and excess payments. Assigning a deposit later won't undo a payout.</p>
     </div>
     <div class="meta"><span>Treasury <span id="contract"></span></span><span>Token SAC <span id="token"></span></span><span id="totals"></span></div>
   </section>

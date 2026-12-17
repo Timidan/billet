@@ -1,6 +1,25 @@
 import { Address, nativeToScVal, scValToNative, xdr } from '@stellar/stellar-sdk';
+import { setTimeout as wait } from 'node:timers/promises';
 
 const symbol = name => nativeToScVal(name, { type: 'symbol' }).toXdr('base64');
+
+const temporary = status => status === 408 || status === 429 || status >= 500;
+
+// Retry only transport failures, temporary HTTP responses and an explicitly busy RPC.
+export async function retryTransient(request) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const result = await request(attempt);
+      if (attempt === 2 || (!temporary(result?.status) && result?.status !== 'TRY_AGAIN_LATER')) return result;
+      await result.body?.cancel();
+    } catch (error) {
+      const network = error.name === 'TimeoutError' || error.message === 'fetch failed' ||
+        ['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED', 'EAI_AGAIN', 'UND_ERR_SOCKET'].includes(error.cause?.code ?? error.code);
+      if (attempt === 2 || (!network && !temporary(error.response?.status))) throw error;
+    }
+    await wait(500 * 2 ** attempt);
+  }
+}
 
 export async function getEvents({ url, treasury, token }, { start_ledger, paging_token }) {
   const address = new Address(treasury).toScVal().toXdr('base64');
@@ -9,14 +28,17 @@ export async function getEvents({ url, treasury, token }, { start_ledger, paging
     { type: 'contract', contractIds: [token], topics: [
       [transfer, '*', address, '*'], [transfer, address, '*', '*'],
     ] },
-    { type: 'contract', contractIds: [treasury], topics: [[symbol('distributed'), '*'], [symbol('claimed'), '*']] },
+    { type: 'contract', contractIds: [treasury], topics: [
+      [symbol('distributed'), '*'], [symbol('unclaimed'), '*', '*'], [symbol('claimed'), '*'],
+    ] },
   ];
   async function rpc(method, params) {
-    const response = await fetch(url, {
+    const response = await retryTransient(() => fetch(url, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
       signal: AbortSignal.timeout(30_000),
-    });
+    }));
+    if (temporary(response.status)) throw new Error('RPC HTTP ' + response.status);
     const { result, error } = await response.json();
     if (error) {
       const message = [error.message, JSON.stringify(error.data)].filter(Boolean).join(' ');
@@ -61,10 +83,15 @@ export function decodeEvent(event, { treasury, token }) {
     const from = scValToNative(topics[1]);
     if (from === treasury || scValToNative(topics[2]) !== treasury) return;
     const value = decode(event.value);
-    if (value.type === 'scvI128') return { from, amount: scValToNative(value), mux: null };
+    if (value.type === 'scvI128') {
+      const amount = scValToNative(value);
+      return amount > 0n ? { from, amount, mux: null } : undefined;
+    }
     if (value.type === 'scvMap') {
       const { amount, to_muxed_id: mux } = scValToNative(value);
-      if (typeof amount === 'bigint' && typeof mux === 'bigint') return { from, amount, mux };
+      if (typeof amount === 'bigint' && typeof mux === 'bigint') {
+        return amount > 0n ? { from, amount, mux } : undefined;
+      }
     }
     throw new Error('Invalid SAC transfer value for ' + event.id);
   }

@@ -134,7 +134,8 @@ async function load() {
   $('#currency').textContent = s.symbol;
   $('#reserve').hidden = reserved <= 0n;
   $('#reserve').textContent = `${money(reserved)} ${s.symbol} reserved for claims`;
-  $('#distribute').disabled = funds === 0n;
+  $('#distribute').disabled = $('#terms').hidden = funds === 0n;
+  $('#version').textContent = 'Split v' + s.version;
   $('#legs').innerHTML = preview(funds, s.split).map(([payee, bps, amount]) =>
     `<div class="leg">${copy(payee)}<span>${bps / 100}%</span><b>${money(amount)}</b></div>`).join('');
   $('#totals').textContent = `Received ${money(sum(payments, 'amount'))} · Distributed ${money(sum(distributions, 'total'))} · Held ${money(s.balance)} ${s.symbol}`;
@@ -165,9 +166,12 @@ function detail(id) {
 function qr(id) {
   const row = invoices.find(i => i.id === id);
   const due = remaining(row);
+  // Without network_passphrase a wallet assumes the public network, so never draw a code that omits it.
+  if (!state.networkPassphrase) return notice('Network passphrase unavailable. QR code not shown.', true);
   // SEP-7 omits asset_code for native XLM, which has no issuer.
   const uri = 'web+stellar:pay?destination=' + row.w_address + (due > 0n ? '&amount=' + decimal(due) : '') +
-    (state.assetIssuer ? '&asset_code=' + encodeURIComponent(state.symbol) + '&asset_issuer=' + state.assetIssuer : '');
+    (state.assetIssuer ? '&asset_code=' + encodeURIComponent(state.symbol) + '&asset_issuer=' + state.assetIssuer : '') +
+    '&network_passphrase=' + encodeURIComponent(state.networkPassphrase);
   const code = window.qrcode(0, 'M');
   code.addData(uri, 'Byte');
   code.make();

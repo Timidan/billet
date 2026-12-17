@@ -12,16 +12,20 @@ import {
 } from '@stellar/stellar-sdk';
 import { importInvoices, openDb, resolve } from '../server/ar.mjs';
 import { address, balance, deposit, explorer, options, server, simulate, submit, syncThrough, url } from '../server/testnet.mjs';
-import { getEvents } from '../server/stellar.mjs';
+import { getEvents, retryTransient } from '../server/stellar.mjs';
 import { checkedWasm } from './check-wasm.mjs';
 import { receiptHash, snapshot } from './verify.mjs';
 
-export function deployOperation(wasm, { merchant, token, payeeA, payeeB }) {
+function splitValue(partner, seller) {
   const vec = items => xdr.ScVal.scvVec(items);
   const leg = (id, bps) => vec([address(id), nativeToScVal(bps, { type: 'u32' })]);
+  return vec([leg(partner, 2000), leg(seller, 8000)]);
+}
+
+export function deployOperation(wasm, { merchant, token, payeeA, payeeB }) {
   return Operation.createCustomContract({
     address: new Address(merchant), wasmHash: createHash('sha256').update(wasm).digest(),
-    constructorArgs: [address(merchant), address(token), vec([leg(payeeB, 2000), leg(payeeA, 8000)])],
+    constructorArgs: [address(merchant), address(token), splitValue(payeeB, payeeA)],
   });
 }
 
@@ -32,7 +36,12 @@ async function storageKeys(treasury) {
 }
 
 async function fund(id) {
-  const response = await fetch('https://friendbot.stellar.org/?addr=' + id, { signal: AbortSignal.timeout(60000) });
+  const response = await retryTransient(async attempt => {
+    // A lost response can leave a funded account without a receipt. Never invent a hash.
+    if (attempt && await server.getAccount(id).catch(() => null)) return null;
+    return fetch('https://friendbot.stellar.org/?addr=' + id, { signal: AbortSignal.timeout(60_000) });
+  });
+  if (!response) return null;
   if (!response.ok) throw new Error('Friendbot ' + response.status + ' ' + await response.text());
   const { hash } = await response.json();
   const result = await server.pollTransaction(hash, { attempts: 30, sleepStrategy: () => 1000 });
@@ -77,7 +86,9 @@ async function demo() {
   for (const name of ['issuer', 'merchant', 'payeeA', 'payeeB', 'payer']) {
     keys[name] = Keypair.random();
     config[name] = keys[name].publicKey();
-    record('Fund ' + name, await fund(config[name]));
+    const funded = await fund(config[name]);
+    if (funded) record('Fund ' + name, funded);
+    else console.log('Confirmed funded account', name, config[name]);
   }
 
   let asset = new Asset('USDC', config.issuer);
@@ -92,7 +103,8 @@ async function demo() {
   }
   config.symbol = asset.getCode();
   if (!asset.isNative()) {
-    for (const name of ['payer', 'payeeA', 'payeeB']) {
+    // The original partner B deliberately opens its trustline only after rotation.
+    for (const name of ['payer', 'payeeA', 'merchant']) {
       await send('Trust ' + name, keys[name], Operation.changeTrust({ asset }), true);
     }
     if (!process.env.BILLET_TOKEN) {
@@ -173,21 +185,45 @@ async function demo() {
   const total = await balance(config);
   assert.equal(total, 520_0000003n);
   const a = await balance(config, config.payeeA);
-  const b = await balance(config, config.payeeB);
+  const b = asset.isNative() ? await balance(config, config.payeeB) : 0n;
   const distributed = await send('Distribute', keys.merchant, treasury.call('distribute'));
   await syncThrough(db, config, distributed.txHash);
   config.storage.afterDistribution = await storageKeys(config.treasury);
-  assert.equal(config.storage.afterDistribution, 3);
   const shareB = total / 5n;
-  assert.equal(await balance(config, config.payeeB) - b, shareB);
+  const held = asset.isNative() ? 0n : shareB;
+  assert.equal(config.storage.afterDistribution, held ? 4 : 3);
   assert.equal(await balance(config, config.payeeA) - a, total - shareB);
+  if (held) {
+    const owed = () => simulate(config.payer, config.treasury, 'claimable', address(config.payeeB));
+    assert.equal(await balance(config), held);
+    assert.equal(await owed(), held);
+    console.log('Split v1 · reserved', String(held), 'stroops for the partner without a trustline');
+    await send('Rotate split', keys.merchant, treasury.call('set_split', splitValue(config.merchant, config.payeeA)));
+    const next = await simulate(config.payer, config.treasury, 'config');
+    assert.deepEqual(next, [config.merchant, config.token, 2, [[config.merchant, 2000], [config.payeeA, 8000]]]);
+    config.initialSplit = split;
+    config.split = next[3];
+    assert.equal(await owed(), held);
+    await send('Trust payeeB', keys.payeeB, Operation.changeTrust({ asset }), true);
+    const claim = await send('Claim former share', keys.payeeB, treasury.call('claim', address(config.payeeB)));
+    await syncThrough(db, config, claim.txHash);
+    const redeemed = db.prepare('SELECT payee, amount FROM claims JOIN events USING(event_id) WHERE tx_hash = ?').get(claim.txHash);
+    assert.deepEqual([redeemed.payee, redeemed.amount], [config.payeeB, String(held)]);
+    assert.equal(await owed(), 0n);
+    config.storage.afterClaim = await storageKeys(config.treasury);
+    assert.equal(config.storage.afterClaim, 3);
+    console.log('Split v2 · former partner claimed', String(held), 'stroops · no outstanding claim');
+  }
+  assert.equal(await balance(config, config.payeeB) - b, shareB);
   const remaining = await balance(config);
   assert.equal(remaining, 0n);
   const dist = db.prepare('SELECT * FROM distributions JOIN events USING(event_id)').all();
   assert.equal(dist.length, 1);
   assert.equal(dist[0].tx_hash, distributed.txHash);
-  assert.equal(dist[0].total, String(total));
-  assert.deepEqual(JSON.parse(dist[0].legs_json), [[config.payeeB, String(shareB)], [config.payeeA, String(total - shareB)]]);
+  assert.equal(dist[0].total, String(total - held));
+  const legs = [[config.payeeA, String(total - shareB)]];
+  if (!held) legs.unshift([config.payeeB, String(shareB)]);
+  assert.deepEqual(JSON.parse(dist[0].legs_json), legs);
   assert.equal(db.prepare('SELECT count(*) n FROM payments').get().n, 8);
   config.balance = String(remaining);
   config.snapshot = snapshot(db);
@@ -208,7 +244,7 @@ async function demo() {
   console.table(summary);
   console.log('Treasury', config.treasury, '\nSAC', config.token);
   console.log('1,000 invoices · 0 additional instance keys · 8 credits · 0 duplicates');
-  console.log('Distributed', String(total), 'stroops · treasury balance 0 · receipts', file);
+  console.log('Paid out', String(total), 'stroops · treasury balance 0 · receipts', file);
 }
 
 if (isMain(import.meta.url)) await demo();

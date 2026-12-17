@@ -133,6 +133,10 @@ fn deauthorized_payee_can_claim_after_split_rotation() {
     assert_eq!(treasury.distribute(), 81);
     assert_eq!(token.balance(&a), 81);
     assert_eq!(treasury.claimable(&b), 20);
+    env.as_contract(&id, || {
+        assert_eq!(env.storage().instance().all().len(), 4);
+        assert!(env.storage().persistent().has(&Key::Claimable(b.clone())));
+    });
     assert_eq!(treasury.distribute(), 0);
     admin.mint(&id, &100);
     treasury.set_split(&vec![&env, (a.clone(), 10_000u32)]);
@@ -150,6 +154,9 @@ fn deauthorized_payee_can_claim_after_split_rotation() {
     assert_eq!(token.balance(&b), 40);
     assert_eq!(token.balance(&id), 0);
     assert_eq!(treasury.claimable(&b), 0);
+    env.as_contract(&id, || {
+        assert!(!env.storage().persistent().has(&Key::Claimable(b.clone())));
+    });
     assert!(treasury.try_claim(&b).is_err());
     env.as_contract(&id, || assert_eq!(env.storage().instance().all().len(), 3));
 }

@@ -131,9 +131,13 @@ impl Treasury {
                 transferred += amount;
                 legs.push_back((payee, amount));
             } else {
+                // Former recipients may outlive many split versions. Keep each
+                // obligation in its own ledger entry, outside the shared instance.
+                let claims = env.storage().persistent();
                 let key = Key::Claimable(payee.clone());
-                let owed: i128 = store.get(&key).unwrap_or(0);
-                store.set(&key, &(owed + amount));
+                let owed: i128 = claims.get(&key).unwrap_or(0);
+                claims.set(&key, &(owed + amount));
+                claims.extend_ttl(&key, 17_280, 518_400);
                 Unclaimed {
                     version,
                     payee,
@@ -158,7 +162,7 @@ impl Treasury {
     pub fn claimable(env: Env, payee: Address) -> i128 {
         touch(&env);
         env.storage()
-            .instance()
+            .persistent()
             .get(&Key::Claimable(payee))
             .unwrap_or(0)
     }
@@ -167,12 +171,13 @@ impl Treasury {
         touch(&env);
         payee.require_auth();
         let store = env.storage().instance();
+        let claims = env.storage().persistent();
         let key = Key::Claimable(payee.clone());
-        let amount: i128 = store.get(&key).unwrap_or(0);
+        let amount: i128 = claims.get(&key).unwrap_or(0);
         if amount == 0 {
             panic_with_error!(&env, Error::BadAmount);
         }
-        store.remove(&key);
+        claims.remove(&key);
         let reserved: i128 = store.get(&Key::TotalUnclaimed).unwrap();
         if reserved == amount {
             store.remove(&Key::TotalUnclaimed);

@@ -85,6 +85,7 @@ test('1,000 invoices from CSV and JSON, muxed payments, resolution and distribut
   pages.set(100, { cursor: 'first', events: [
     transfer(1, due, 1n), transfer(2, due, 2n), transfer(3, due, 3n),
     transfer(4, due - 1n, 4n), transfer(5, due + 1n, 5n), plain, unknown, outbound, distributed, wrongTopics,
+    transfer(11, 0n, 6n), transfer(12, 0n, null),
   ] });
   await reconcile(db, config);
   const statuses = () => db.prepare('SELECT status FROM invoice_status WHERE id <= 7 ORDER BY id').all().map(r => r.status);

@@ -95,7 +95,7 @@ if (isMain(import.meta.url)) {
   try {
     db.exec('BEGIN');
     const result = await verify(db, config, args.offline);
-    console.log('Replay matched payments, distributions and invoices for', result.events, 'events.');
+    console.log('Replay matched payments, distributions, claims and invoices for', result.events, 'events.');
     console.log(args.offline ? 'Offline · using receipt balance · RPC checks skipped' :
       'Matched contract XDR for ' + result.transactions + ' Testnet transactions.');
     console.log('Stroops received', result.inbound.toString(), 'distributed', result.distributed.toString(),
@@ -105,6 +105,9 @@ if (isMain(import.meta.url)) {
       ORDER BY p.event_id`).all()) {
       console.log(row.status, row.amount, 'stroops from', row.from_addr, 'ID', row.mux_id ?? 'none',
         'invoice', row.ref ?? 'unassigned', explorer(row.tx_hash));
+    }
+    for (const row of db.prepare('SELECT payee, amount, tx_hash FROM claims JOIN events USING(event_id)').all()) {
+      console.log('CLAIMED', row.amount, 'stroops by', row.payee, explorer(row.tx_hash));
     }
   } finally {
     db.close();
