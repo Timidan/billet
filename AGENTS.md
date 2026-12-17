@@ -31,7 +31,11 @@ The build compares the optimized output at `target/wasm32v1-none/release/treasur
 pnpm install --frozen-lockfile && pnpm demo && pnpm verify && pnpm web
 ```
 
-The demo funds new accounts, issues test USDC, deploys a SAC and treasury, exercises both deposit paths and distributes the balance. It uses no existing wallet. With `BILLET_TOKEN` set to the native Testnet SAC, the demo uses funded XLM. An existing non-native Testnet SAC requires funding the printed payer address with at least 521 units within five minutes. The default issuer handles funding automatically.
+The demo funds new accounts, issues test USDC, deploys a SAC and treasury, and exercises both deposit paths. The original partner opens a trustline only after the merchant changes the split. The demo checks the reserved share before and after rotation, then has the former partner redeem it. It uses no existing wallet.
+
+The default issuer handles funding automatically. With `BILLET_TOKEN` set to the native Testnet SAC, the demo uses funded XLM and pays both recipients directly. XLM needs no trustline, so this path skips rotation and redemption. An existing non-native Testnet SAC requires funding the printed payer with at least 521 units within five minutes and allowing the demo accounts to receive that asset.
+
+Transient requests use up to three attempts with backoff. After a lost submission response, the client checks the transaction hash before resending the same signed envelope. A lost Friendbot response can leave a funded account without a funding link in the receipt.
 
 `pnpm dev` and `pnpm web` start the same server at http://127.0.0.1:3000. Use `PORT` for the listening port. Keep this single-operator demo local. It stores the disposable signing key beside the database in a file ending in `.payer`.
 
