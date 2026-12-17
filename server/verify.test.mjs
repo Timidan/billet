@@ -26,9 +26,10 @@ function fixture(t, mux) {
     type: xdr.ContractEventType.contract, body: xdr.ContractEventBody.v0(new xdr.ContractEventV0({ topics, data })),
   });
   const config = { treasury, token, payer, balance: '10' };
-  recordEvents(db, config, [{ type: 'contract', id: '123-0', ledger: 10, contractId: token,
-    txHash: Buffer.from(tx.hash()).toString('hex'), topic: topics.map(v => v.toXdr('base64')), value: data.toXdr('base64') }]);
-  return { db, config, tx: { status: 'SUCCESS', ledger: 10, envelopeXdr: tx.toEnvelope(),
+  const transfer = { type: 'contract', id: '123-0', ledger: 10, contractId: token,
+    txHash: Buffer.from(tx.hash()).toString('hex'), topic: topics.map(v => v.toXdr('base64')), value: data.toXdr('base64') };
+  recordEvents(db, config, [transfer]);
+  return { db, config, transfer, tx: { status: 'SUCCESS', ledger: 10, envelopeXdr: tx.toEnvelope(),
     events: { contractEventsXdr: [[xdr.ContractEvent.fromXdr(event.toXdr())]] } } };
 }
 
@@ -68,14 +69,16 @@ test('a later invoice cannot capture an earlier unmatched deposit during replay'
 });
 
 test('ledger HTTP routes, assignment, serialized demo operations and IP limit', async t => {
-  const { db, config } = fixture(t);
+  const { db, config, transfer } = fixture(t, 2n);
   const calls = [];
+  const external = [];
   let active = 0;
+  let reserved = 4n;
   const app = createApp(db, config, {
     balance: async () => 10n,
-    config: async () => [payer, token, 2, [[payer, 10000]]],
+    config: async () => ({ version: 2, split: [[payer, 10000]], totalUnclaimed: reserved }),
     latestLedger: async () => 12,
-    reconcile: async () => calls.push('reconcile'),
+    reconcile: async () => recordEvents(db, config, external),
     async send(to, amount) {
       assert.equal(++active, 1);
       calls.push(amount ?? 'distribute');
@@ -94,21 +97,34 @@ test('ledger HTTP routes, assignment, serialized demo operations and IP limit', 
   assert.match(await (await fetch(base)).text(), /Billet/);
   const state = await get('state');
   assert.equal(state.balance, '10');
+  assert.deepEqual([state.totalUnclaimed, state.available], ['4', '6']);
   assert.equal(state.version, 2);
   assert.deepEqual(state.split, [[payer, 10000]]);
   assert.deepEqual(await get('distributions'), []);
+  db.prepare("INSERT INTO events VALUES ('124-0', 'claim-tx', 0, 11, ?, '[]', '')").run(treasury);
+  db.prepare("INSERT INTO claims VALUES ('124-0', ?, '4')").run(payer);
+  const [claim] = await get('distributions');
+  assert.deepEqual([claim.kind, claim.total, JSON.parse(claim.legs_json)], ['claim', '4', [[payer, '4']]]);
   assert.equal((await get('payments'))[0].status, 'UNMATCHED');
   assert.equal((await api('invoices/import', { csv: 'ref,amount_due\nSECOND,100' })).status, 200);
-  assert.equal((await get('invoices'))[1].created_ledger, 12);
+  assert.equal((await get('invoices'))[1].created_ledger, 13);
   assert.equal((await api('resolve', { ref: 'FIRST', eventId: '123-0' })).status, 200);
   assert.equal((await get('payments'))[0].status, 'RESOLVED');
   await api('reconcile', {});
-  const payments = await Promise.all(['underpay', 'exact', 'overpay'].map(mode => api('demo/pay', { id: 2, mode })));
+  // The payer sent 10 externally after the last refresh. Each quote must use the remaining 90.
+  external.push({ ...transfer, id: '125-0', txHash: 'external', ledger: 13 });
+  const stale = await api('demo/pay', { id: 2, mode: 'underpay', expectedPaid: '0' });
+  assert.match((await stale.json()).error, /Payment history changed/);
+  assert.equal(calls.length, 0);
+  const payments = await Promise.all(['underpay', 'exact', 'overpay'].map(mode =>
+    api('demo/pay', { id: 2, mode, expectedPaid: '10' })));
   assert.ok(payments.every(r => r.ok));
   await api('demo/distribute', {});
-  assert.deepEqual(calls.slice(1, 4).sort(), [100n, 120n, 40n]);
-  assert.equal(calls[0], 'reconcile');
+  assert.deepEqual(calls.slice(0, 3).sort((a, b) => Number(a - b)), [36n, 90n, 108n]);
   assert.equal(calls.at(-1), 'distribute');
-  for (let i = 0; i < 6; i++) assert.ok((await api('demo/pay', { id: 2 })).ok);
+  reserved = 10n;
+  assert.equal((await api('demo/distribute', {})).status, 400);
+  assert.equal(calls.filter(c => c === 'distribute').length, 1);
+  for (let i = 0; i < 4; i++) assert.ok((await api('demo/pay', { id: 2, expectedPaid: '10' })).ok);
   assert.equal((await api('demo/pay', { id: 2 })).status, 429);
 });

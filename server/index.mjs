@@ -2,10 +2,10 @@ import { isMain } from './main.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { Contract, Keypair } from '@stellar/stellar-sdk';
+import { Contract, Keypair, scValToNative } from '@stellar/stellar-sdk';
 import { importInvoices, openDb, resolve } from './ar.mjs';
 import { reconcile } from './reconcile.mjs';
-import { balance, deposit, explorer, options, receipts, server, simulate, submit, syncThrough } from './testnet.mjs';
+import { balance, deposit, explorer, options, receipts, server, submit, submitPayment, syncThrough } from './testnet.mjs';
 
 const files = new Map([
   ['/', ['text/html', new URL('../web/index.html', import.meta.url)]],
@@ -15,30 +15,32 @@ const files = new Map([
 ]);
 
 function testnet(db, config, path) {
-  const pending = new Map();
   return {
     balance: () => balance(config),
-    config: () => simulate(config.payer, config.treasury, 'config'),
+    async config() {
+      // The instance includes reserves for former payees after a split change.
+      const { entries } = await server.getLedgerEntries(new Contract(config.treasury).getFootprint());
+      const storage = entries[0]?.val.contractData.val.instance.storage;
+      if (!storage) throw new Error('Treasury storage unavailable. Try Reconcile again.');
+      const fields = new Map(storage.map(({ key, val }) => [scValToNative(key)[0], val]));
+      const [version, split] = scValToNative(fields.get('Split'));
+      const totalUnclaimed = fields.has('TotalUnclaimed') ? scValToNative(fields.get('TotalUnclaimed')) : 0n;
+      return { version, split, totalUnclaimed };
+    },
     latestLedger: async () => (await server.getHealth()).latestLedger,
     reconcile: () => reconcile(db, config),
     async send(to, amount) {
-      // A queued second click must not pay an invoice whose first credit is still indexing.
-      const prior = pending.get(to);
-      if (prior && !db.prepare('SELECT 1 FROM events WHERE tx_hash = ?').get(prior.txHash)) return prior;
-      pending.delete(to);
       const key = Keypair.fromSecret(readFileSync(path + '.payer', 'utf8'));
       if (key.publicKey() !== config.payer) throw new Error('Payer and receipts belong to different runs');
       const op = to ? deposit(config, config.payer, to, amount) : new Contract(config.treasury).call('distribute');
-      const { txHash } = await submit(key, op);
+      const { txHash } = await (to ? submitPayment(db, to, key, op) : submit(key, op));
       const confirmed = { txHash, link: explorer(txHash) };
       try {
         await syncThrough(db, config, txHash);
         return { ...confirmed, synced: true };
       } catch (error) {
         console.error('Post-confirmation reconciliation failed', txHash, error.message);
-        const delayed = { ...confirmed, synced: false, warning: 'Confirmed on-chain; click Reconcile to refresh the ledger.' };
-        if (to) pending.set(to, delayed);
-        return delayed;
+        return { ...confirmed, synced: false, warning: 'Confirmed on-chain. Click Reconcile to refresh the ledger.' };
       }
     },
   };
@@ -62,10 +64,18 @@ export function createApp(db, config, actions) {
   const limits = new Map();
   let queue = Promise.resolve();
 
+  async function treasuryState() {
+    const [{ split, version, totalUnclaimed }, funds] = await Promise.all([actions.config(), actions.balance()]);
+    const available = funds - totalUnclaimed;
+    if (available < 0n) throw new Error('Treasury balance changed. Reconcile and try again.');
+    return { split, version, balance: String(funds), totalUnclaimed: String(totalUnclaimed), available: String(available) };
+  }
+
   async function change(path, input) {
     if (path === '/api/invoices/import') {
       const { last } = db.prepare('SELECT COALESCE(MAX(ledger), 0) AS last FROM events').get();
-      const createdLedger = Math.max(await actions.latestLedger(), last + 1);
+      // The latest known ledger is closed, even if its deposits have not been indexed locally.
+      const createdLedger = Math.max(await actions.latestLedger(), last) + 1;
       const format = input.csv ? 'csv' : 'json';
       return { imported: importInvoices(db, config.treasury, input.rows ?? input.csv ?? input, format, createdLedger) };
     }
@@ -80,12 +90,17 @@ export function createApp(db, config, actions) {
       return { reconciled: true };
     }
     if (path === '/api/demo/distribute') {
-      if (await actions.balance() === 0n) throw new Error('No funds to distribute');
+      if ((await treasuryState()).available === '0') throw new Error('No funds to distribute');
       return actions.send();
     }
     if (path === '/api/demo/pay') {
+      // An external payment may have landed since the dashboard last refreshed.
+      await actions.reconcile();
       const invoice = db.prepare('SELECT * FROM invoice_status WHERE id = ?').get(input.id);
       if (!invoice) throw new Error('Unknown invoice');
+      if (input.expectedPaid !== invoice.paid) {
+        throw new Error('Payment history changed. Check the remaining amount before paying again.');
+      }
       const due = BigInt(invoice.amount_due) - BigInt(invoice.paid);
       if (due <= 0n) throw new Error('Invoice already settled');
       const amount = new Map([['exact', due], ['underpay', due * 2n / 5n],
@@ -118,15 +133,17 @@ export function createApp(db, config, actions) {
       if (req.method === 'GET') {
         if (path === '/api/state') {
           const { treasury, token, storage, symbol, issuer, network, url } = config;
-          const [live, funds] = await Promise.all([actions.config().catch(() => null), actions.balance()]);
-          return json({ treasury, token, split: live?.[3] ?? config.split, version: live?.[2] ?? 1,
-            storage, symbol, assetIssuer: issuer ?? null, networkPassphrase: network,
-            rpcUrl: url, balance: String(funds) });
+          return json({ treasury, token, ...await treasuryState(), storage, symbol,
+            assetIssuer: issuer ?? null, networkPassphrase: network, rpcUrl: url });
         }
         if (path === '/api/invoices') return json(db.prepare('SELECT * FROM invoice_status ORDER BY id').all());
         if (path === '/api/payments' || path === '/api/distributions') {
-          const table = path.split('/').pop();
-          const rows = db.prepare(`SELECT t.*, e.tx_hash, e.ledger FROM ${table} t JOIN events e USING(event_id)
+          const source = path === '/api/payments' ? 'payments' : `(
+            SELECT event_id, version, total, legs_json, 'distribution' AS kind FROM distributions
+            UNION ALL
+            SELECT event_id, NULL, amount, json_array(json_array(payee, amount)), 'claim' FROM claims
+          )`;
+          const rows = db.prepare(`SELECT t.*, e.tx_hash, e.ledger FROM ${source} t JOIN events e USING(event_id)
             ORDER BY e.event_id DESC`).all();
           return json(rows.map(r => ({ ...r, link: explorer(r.tx_hash) })));
         }

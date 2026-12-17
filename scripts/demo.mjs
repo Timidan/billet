@@ -145,12 +145,13 @@ async function demo() {
   assert.equal(db.prepare('SELECT count(*) n FROM events').get().n, 0);
   await syncThrough(db, config, exact.at(-1).txHash);
   assert.deepEqual([1, 2, 3].map(i => invoice(i).status), ['PAID', 'PAID', 'PAID']);
-  assert.equal(db.prepare('SELECT count(*) n FROM payments').get().n, 3);
+  assert.deepEqual(db.prepare('SELECT from_addr, amount, mux_id FROM payments ORDER BY invoice_id').all()
+    .map(p => [p.from_addr, p.amount, p.mux_id]), [1, 2, 3].map(id => [config.payer, '1000000000', String(id)]));
   console.log('Restarted after forced exit · 3 payments · 3 paid invoices · 0 duplicate credits');
-  const partial = await pay('Partial', invoice(4).w_address, 40_0000000n);
+  const partial = await pay('INV-0004 transfer 40', invoice(4).w_address, 40_0000000n);
   await syncThrough(db, config, partial.txHash);
   assert.equal(invoice(4).status, 'PARTIAL');
-  const completed = await pay('Complete via pay()', invoice(4).w_address, 60_0000000n, true);
+  const completed = await pay('INV-0004 pay() 60', invoice(4).w_address, 60_0000000n, true);
   await syncThrough(db, config, completed.txHash);
   assert.equal(invoice(4).status, 'PAID');
   await pay('Overpay', invoice(5).w_address, 120_0000000n);

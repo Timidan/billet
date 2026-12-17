@@ -13,6 +13,7 @@ export function recordEvents(db, config, events) {
   invoice.setReadBigInts(true);
   const payment = db.prepare(`INSERT INTO payments
     (event_id, from_addr, amount, mux_id, invoice_id, status) VALUES (?, ?, ?, ?, ?, ?)`);
+  const credited = db.prepare('DELETE FROM pending_payments WHERE tx_hash = ?');
   const claim = db.prepare('INSERT INTO claims VALUES (?, ?, ?)');
   const distribution = db.prepare('INSERT INTO distributions VALUES (?, ?, ?, ?)');
   for (const event of events) {
@@ -30,6 +31,7 @@ export function recordEvents(db, config, events) {
       const mux = data.mux?.toString() ?? null;
       const id = mux === null ? null : invoice.get(encodeMuxedContractAddress(treasury, mux), event.ledger)?.id ?? null;
       payment.run(event.id, data.from, data.amount.toString(), mux, id, id === null ? 'UNMATCHED' : 'MATCHED');
+      credited.run(event.txHash);
     } else {
       const legs = data.legs.map(([address, amount]) => [address, amount.toString()]);
       distribution.run(event.id, data.version, data.total.toString(), JSON.stringify(legs));
@@ -51,13 +53,20 @@ export async function reconcile(db, config, crashAfterEvents = false) {
   while (true) {
     const current = position.get(key);
     const { events, cursor } = await getEvents(config, current);
-    if (events == null || events.length === 0) return;
-    if (!cursor || cursor === current.paging_token) throw new Error('Missing or stalled RPC cursor');
+    if (!Array.isArray(events) || !cursor) throw new Error('Invalid RPC event page');
+    if (cursor === current.paging_token) {
+      if (!events.length) return;
+      throw new Error('Stalled RPC cursor');
+    }
     immediate(db, () => {
-      recordEvents(db, config, events);
-      if (crashAfterEvents) process.exit(2);
+      if (events.length) {
+        recordEvents(db, config, events);
+        if (crashAfterEvents) process.exit(2);
+      }
       if (!advance.run(cursor, key, current.paging_token).changes) throw new Error('Concurrent cursor update');
     });
+    // Even an empty page can move the cursor forward through quiet ledgers.
+    if (!events.length) return;
   }
 }
 

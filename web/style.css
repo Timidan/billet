@@ -26,19 +26,20 @@ nav button[aria-current=page] { box-shadow:inset 0 -3px var(--green); color:var(
 #count { color:#955012 }
 .network { margin-left:auto; color:var(--muted); font:13px ui-monospace,monospace }
 .icon { width:17px; height:17px; stroke:currentColor; stroke-width:1.7; fill:none; stroke-linejoin:round; stroke-linecap:round }
-.overview { padding:34px 0 22px; gap:9% }
+.overview { padding:34px 0 22px; flex-wrap:wrap; gap:16px 9% }
 .overview p,.split span,.meta,td span,footer,.empty { color:var(--muted) }
 .amount { font-size:20px; line-height:1.28; color:var(--muted); overflow-wrap:anywhere }
 .amount strong { font-size:clamp(31px,3vw,44px); font-weight:600; color:var(--ink); letter-spacing:-1.4px }
 .split { min-width:300px; font-size:13px }
-.split .leg { display:grid; grid-template-columns:1fr auto 9em; gap:12px; justify-items:start }
+.split .leg { display:grid; grid-template-columns:1fr auto minmax(9em,auto); gap:12px; justify-items:start }
 .split .leg b { justify-self:end; font-weight:550 }
+#more { display:none }
 .actions { margin-left:auto; gap:10px }
 .actions button { padding:10px 18px }
 .meta { gap:28px; font-size:13px; padding:10px 0; border-block:1px solid var(--line); flex-wrap:wrap }
 .meta>span { display:flex; align-items:center; gap:7px }
 #totals { margin-left:auto; color:var(--ink); font-weight:550 }
-.quiet.ref { color:var(--ink); font-weight:650; padding-inline:0 }
+.quiet.ref { color:var(--ink); font-weight:650; padding-inline:0; white-space:normal; overflow-wrap:anywhere; text-align:left; min-width:9ch }
 tr[data-invoice] { cursor:pointer }
 tr[data-invoice]:hover { background:#f3f7f3 }
 .mono,code { font:13px ui-monospace,'Liberation Mono',monospace }
@@ -58,8 +59,11 @@ h1 { font-size:25px; letter-spacing:-.65px; font-weight:650 }
 table { border-collapse:collapse; width:100%; text-align:left; margin-top:18px }
 th,td { padding:11px 12px; border-bottom:1px solid var(--line) }
 th { font-weight:550; font-size:13px; color:#45584d; background:#eff3ef }
-td { height:60px; overflow-wrap:anywhere; max-width:250px }
+td { height:60px; overflow-wrap:break-word; max-width:250px }
+td[data-label=Customer],td[data-label=Note] { overflow-wrap:anywhere }
+td:has(.leg,form) { max-width:none }
 td b { font-weight:550 }
+td b,td b+span,td strong,a.mono { white-space:nowrap }
 td:nth-child(4),th:nth-child(4),td:last-child,th:last-child { text-align:right }
 td:nth-child(5),th:nth-child(5) { padding-left:26px }
 td strong { font-weight:550; color:#51675b }
@@ -69,6 +73,9 @@ td strong { font-weight:550; color:#51675b }
 .pay,form { justify-content:end }
 .pay select,.pay button,td form input { min-height:34px; font-size:13px; padding:6px 9px }
 td form input { width:120px }
+td form input+input { width:150px }
+td form { flex-wrap:wrap }
+.pay button { white-space:nowrap }
 .leg { justify-content:space-between }
 footer { padding:18px 0; font-size:13px }
 footer button+button { margin-left:8px }
@@ -78,25 +85,27 @@ dialog { color:var(--ink); border:1px solid var(--line); border-radius:8px; padd
 dialog::backdrop { background:rgb(15 34 25 / 44%) }
 dialog form { float:right }
 dialog form button { font-size:22px; border:none; padding:0 9px }
-dialog h2 { margin:5px 0 12px 32px }
+dialog h2 { margin:5px 0 12px 32px; overflow-wrap:anywhere }
 #code svg { width:100%; height:auto; max-width:252px; display:block; margin:auto }
 #address code { display:block; margin:8px 0 4px; overflow-wrap:anywhere }
 #due { margin-bottom:18px; font-weight:550 }
-#detail { width:min(640px,94%); text-align:left }
+#detail { width:min(720px,94%); text-align:left }
 #detail h2 { margin:0 }
-#detail h2+p { color:var(--muted); margin-bottom:18px }
+#detail h2+p { color:var(--muted); margin-bottom:18px; overflow-wrap:anywhere }
 #detail dl { display:grid; grid-template-columns:9em 1fr; gap:8px 16px; margin:0 0 8px; align-items:baseline }
 #detail dt { color:var(--muted) }
 #detail dd { margin:0; display:flex; gap:6px; align-items:baseline; min-width:0 }
 #detail dd code { overflow-wrap:anywhere; min-width:0 }
 #detail td { height:auto; max-width:none }
 #detail td:nth-child(2),#detail th:nth-child(2) { text-align:right }
-#detail td span { display:block; font-size:13px }
+#detail td:nth-child(4),#detail th:nth-child(4) { text-align:left }
+#detail td span { display:block; font-size:13px; overflow-wrap:anywhere }
 @media(max-width:1050px) {
   .wrap { width:95% }
   th,td { padding-inline:6px }
   td:nth-child(5),th:nth-child(5) { padding-left:9px }
-  .overview { gap:5% }
+  .overview { column-gap:5% }
+  .split .leg { gap:6px }
   .meta { gap:10px 24px }
   #totals { margin:0 }
 }
@@ -110,12 +119,6 @@ dialog h2 { margin:5px 0 12px 32px }
   .actions { margin:0 }
   .meta { display:grid; font-size:12px; gap:2px }
   #totals { margin:6px 0 }
-  #detail table,#detail tbody,#detail tr,#detail td { display:revert }
-  #detail thead { position:static; width:auto; height:auto; clip-path:none }
-  #detail td:before { content:none }
-  #detail tr { padding:0; border:0 }
-  #detail td { padding:8px 6px; border-bottom:1px solid var(--line); text-align:left }
-  #detail td:nth-child(2) { text-align:right }
   #ledger { padding-top:20px }
   table,tbody,tr,td { display:block }
   thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
@@ -124,25 +127,63 @@ dialog h2 { margin:5px 0 12px 32px }
   td,td:nth-child(5) { display:flex; align-items:center; justify-content:flex-end; min-height:34px; height:auto; max-width:none; padding:2px 0; border:0; gap:9px; text-align:right }
   td:before { content:attr(data-label); margin-right:auto; font-size:12px; color:var(--muted); text-align:left }
   td:nth-child(3):has(.leg) { flex-direction:column; align-items:stretch }
-  td form,td .pay { flex-shrink:0 }
+  td .pay { flex-shrink:0 }
   .quiet { min-height:38px }
+  .quiet.ref { text-align:right }
   .pay button,.pay select { min-height:40px }
   #tools { width:100%; flex-wrap:wrap }
+  /* Invoice rows read as three lines: reference and status, customer and paid / due, address and payment.
+     The two pseudo-elements are the line breaks; a pair that cannot share a line wraps instead of overflowing. */
+  tr[data-invoice] { display:flex; flex-wrap:wrap; align-items:center; column-gap:12px; padding-block:8px }
+  tr[data-invoice]:before,tr[data-invoice]:after { content:""; flex-basis:100%; order:2 }
+  tr[data-invoice]:after { order:4 }
+  tr[data-invoice] td { min-height:0; justify-content:flex-start; text-align:left }
+  tr[data-invoice] td:before { content:none }
+  tr[data-invoice] td:nth-child(1),tr[data-invoice] td:nth-child(5) { order:1 }
+  tr[data-invoice] td:nth-child(2),tr[data-invoice] td:nth-child(4) { order:3 }
+  tr[data-invoice] td:nth-child(3),tr[data-invoice] td:nth-child(6) { order:5 }
+  tr[data-invoice] td:nth-child(1) { flex:1 1 0; min-width:0 }
+  tr[data-invoice] td:nth-child(2) { flex:1 1 0; min-width:40% }
+  tr[data-invoice] td:nth-child(n+4) { margin-left:auto; max-width:100%; justify-content:flex-end; text-align:right }
+  tr[data-invoice] .ref { min-height:30px; text-align:left }
+}
+/* The payment history stays a table until the dialog is too narrow to hold it. */
+@media(min-width:701px) and (max-width:900px) {
+  #detail table,#detail tbody,#detail tr,#detail td { display:revert }
+  #detail thead { position:static; width:auto; height:auto; clip-path:none }
+  #detail td:before { content:none }
+  #detail tr { padding:0; border:0 }
+  #detail td { padding:8px 6px; border-bottom:1px solid var(--line); text-align:left }
+  #detail td:nth-child(2) { text-align:right }
 }
 @media(max-width:540px) {
   nav { gap:0; justify-content:space-between }
   nav button { font-size:12px; gap:4px; padding:0 }
   .network,.mono { font-size:12px }
-  .overview { display:grid; grid-template-columns:minmax(0,1fr) }
+  .overview { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:12px; padding:16px 0 12px }
+  .split,.actions { grid-column:1/-1 }
+  #more { display:inline-flex; align-self:start }
+  /* Keep the payout preview visible whenever the merchant can distribute. */
+  #treasury:not(.open) .meta>span:not(#totals),
+  #treasury:not(.open):has(#distribute:disabled) .split { display:none }
+  #totals { margin:0 }
+  #ledger { padding-top:14px }
+  .toolbar { gap:10px }
+  h1 { font-size:20px }
+  table { margin-top:10px }
   .split,.search,.search input { width:100%; min-width:0 }
   .split .leg { grid-template-columns:1fr auto auto }
   #detail dl { grid-template-columns:1fr }
   #detail dd { margin-bottom:6px }
+  #detail tr { padding-block:8px }
+  #detail td { min-height:26px }
+  .amount strong { font-size:clamp(24px,8vw,31px) }
   .actions button,#filter { flex:1 }
   .actions button { padding-inline:8px }
   td { flex-wrap:wrap }
   .pay { gap:5px }
-  td form input { width:105px }
+  td form { flex:1 1 100% }
+  td form input { flex:1 1 90px; min-width:0 }
   footer button { padding-inline:8px }
 }
 

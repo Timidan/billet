@@ -100,8 +100,11 @@ if (isMain(import.meta.url)) {
       'Matched contract XDR for ' + result.transactions + ' Testnet transactions.');
     console.log('Stroops received', result.inbound.toString(), 'distributed', result.distributed.toString(),
       'remaining', result.remaining.toString());
-    for (const row of db.prepare('SELECT * FROM payments JOIN events USING(event_id) ORDER BY event_id').all()) {
-      console.log(row.status, row.amount, explorer(row.tx_hash));
+    for (const row of db.prepare(`SELECT p.status, p.from_addr, p.amount, p.mux_id, i.ref, e.tx_hash
+      FROM payments p JOIN events e USING(event_id) LEFT JOIN invoices i ON i.id = p.invoice_id
+      ORDER BY p.event_id`).all()) {
+      console.log(row.status, row.amount, 'stroops from', row.from_addr, 'ID', row.mux_id ?? 'none',
+        'invoice', row.ref ?? 'unassigned', explorer(row.tx_hash));
     }
   } finally {
     db.close();

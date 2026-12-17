@@ -35,6 +35,13 @@ CREATE TABLE IF NOT EXISTS payments (
 );
 CREATE INDEX IF NOT EXISTS payments_invoice ON payments(invoice_id);
 
+-- Persist the transaction identity before broadcasting a demo payment.
+CREATE TABLE IF NOT EXISTS pending_payments (
+  w_address TEXT PRIMARY KEY NOT NULL,
+  tx_hash TEXT UNIQUE NOT NULL,
+  max_time INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS distributions (
   event_id TEXT PRIMARY KEY NOT NULL REFERENCES events(event_id),
   version INTEGER NOT NULL,

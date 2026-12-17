@@ -43,7 +43,7 @@ async function fixture(t) {
     const result = { oldestLedger: 90, latestLedger: 110 };
     if (method === 'getEvents') {
       const key = params.pagination?.cursor ?? params.startLedger;
-      Object.assign(result, pages.get(key) ?? { events: [], cursor: 'empty' });
+      Object.assign(result, pages.get(key) ?? { events: [], cursor: params.pagination?.cursor ?? 'empty' });
     }
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({ jsonrpc: '2.0', id, ...(result.error ? { error: result.error } : { result }) }));
@@ -110,17 +110,22 @@ test('WAL crash before cursor commit, restart and overlapping page replay', asyn
   assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
   importInvoices(db, treasury, [{ ref: 'A', amount_due: '10' }]);
   const first = transfer(1, 4n, 1n);
-  pages.set(100, { events: [first], cursor: 'one' });
+  pages.set(100, { events: [], cursor: 'quiet' });
+  await run();
+  assert.equal(db.prepare('SELECT paging_token FROM cursor').get().paging_token, 'quiet');
+  pages.set('quiet', { events: [first], cursor: 'one' });
   await run();
   pages.set('one', { events: [first, transfer(2, 6n, 1n)], cursor: 'two' });
+  db.exec("INSERT INTO pending_payments SELECT w_address, 'fixture-2', 120 FROM invoices");
   const state = () => ({ ...db.prepare(`SELECT paging_token, paid,
+    (SELECT count(*) FROM pending_payments) AS pending,
     (SELECT count(*) FROM events) AS events, (SELECT count(*) FROM payments) AS payments
     FROM cursor, invoice_status`).get() });
   await assert.rejects(run('--crash-after-events'), { code: 2 });
-  assert.deepEqual(state(), { paging_token: 'one', paid: '4', events: 1, payments: 1 });
+  assert.deepEqual(state(), { paging_token: 'one', paid: '4', events: 1, payments: 1, pending: 1 });
   await run();
   await run();
-  assert.deepEqual(state(), { paging_token: 'two', paid: '10', events: 2, payments: 2 });
+  assert.deepEqual(state(), { paging_token: 'two', paid: '10', events: 2, payments: 2, pending: 0 });
 });
 
 test('retention gap from getEvents exits 3 without advancing', async t => {

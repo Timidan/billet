@@ -28,13 +28,14 @@ The build compares the optimized output at `target/wasm32v1-none/release/treasur
 ## Testnet demonstration
 
 ```sh
-pnpm install && pnpm demo && pnpm verify
-pnpm web
+pnpm install --frozen-lockfile && pnpm demo && pnpm verify && pnpm web
 ```
 
 The demo funds new accounts, issues test USDC, deploys a SAC and treasury, exercises both deposit paths and distributes the balance. It uses no existing wallet. With `BILLET_TOKEN` set to the native Testnet SAC, the demo uses funded XLM. An existing non-native Testnet SAC requires funding the printed payer address with at least 521 units within five minutes. The default issuer handles funding automatically.
 
-`pnpm dev` and `pnpm web` start the same server at http://127.0.0.1:3000. Use `PORT` for the listening port and `PUBLIC_HOST` for the public hostname behind a proxy.
+`pnpm dev` and `pnpm web` start the same server at http://127.0.0.1:3000. Use `PORT` for the listening port. Keep this single-operator demo local. It stores the disposable signing key beside the database in a file ending in `.payer`.
+
+If a payment loses its RPC response, click **Reconcile** before retrying. Billet records the signed transaction hash before sending. It blocks another payment to that address until the credit is recorded, the transaction fails, or RPC history covers the submission window and shows the transaction expired without inclusion.
 
 ## Verification
 
@@ -43,7 +44,7 @@ pnpm verify
 pnpm verify --offline
 ```
 
-Live verification needs the Testnet RPC and retained transaction data. The offline command checks the receipt snapshot, reconstructed rows and saved closing balance. A mismatch exits nonzero. To isolate a run, use matching paths for all commands.
+Live verification needs the Testnet RPC and retained transaction data. Use the fresh run’s hashes for verification. If the RPC has aged out an older example, run a new demo with separate paths as shown below. The offline command checks the receipt snapshot, reconstructed rows and saved closing balance. A mismatch exits nonzero.
 
 ```sh
 pnpm demo --db data/run.sqlite --file data/receipts.json

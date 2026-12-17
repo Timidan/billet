@@ -9,6 +9,7 @@ import { reconcile } from './reconcile.mjs';
 
 export const url = 'https://soroban-testnet.stellar.org';
 export const server = new rpc.Server(url);
+const timeout = 120;
 export const explorer = hash => 'https://stellar.expert/explorer/testnet/tx/' + hash;
 export const address = id => new Address(id).toScVal();
 
@@ -30,14 +31,15 @@ export function receipts(file) {
 function transaction(source, operations) {
   const builder = new TransactionBuilder(source, { fee: '10000', networkPassphrase: Networks.TESTNET });
   for (const op of operations) builder.addOperation(op);
-  return builder.setTimeout(120).build();
+  return builder.setTimeout(timeout).build();
 }
 
-export async function submit(key, operation, classic = false) {
+export async function submit(key, operation, classic = false, beforeSend) {
   const account = await server.getAccount(key.publicKey());
   let tx = transaction(account, [operation].flat());
   if (!classic) tx = await server.prepareTransaction(tx);
   tx.sign(key);
+  beforeSend?.(Buffer.from(tx.hash()).toString('hex'), Number(tx.timeBounds.maxTime));
   const sent = await server.sendTransaction(tx);
   if (!['PENDING', 'DUPLICATE'].includes(sent.status)) {
     throw new Error(`Submission ${sent.status} ${sent.hash} ${sent.errorResult?.toXdr('base64') ?? ''}`);
@@ -45,6 +47,23 @@ export async function submit(key, operation, classic = false) {
   const result = await server.pollTransaction(sent.hash, { attempts: 60, sleepStrategy: () => 1000 });
   assert.equal(result.status, 'SUCCESS', sent.hash + ' ' + result.status);
   return result;
+}
+
+export async function submitPayment(db, to, key, op) {
+  const prior = db.prepare('SELECT * FROM pending_payments WHERE w_address = ?').get(to);
+  if (prior) {
+    const tx = await server.getTransaction(prior.tx_hash);
+    // NOT_FOUND is inconclusive until the RPC covers the entire submission window.
+    const expired = tx.status === 'NOT_FOUND' && tx.latestLedgerCloseTime > prior.max_time &&
+      tx.oldestLedgerCloseTime <= prior.max_time - timeout;
+    if (tx.status !== 'FAILED' && !expired) {
+      throw new Error(`Previous payment ${prior.tx_hash} is awaiting reconciliation. Click Reconcile before retrying.`);
+    }
+    db.prepare('DELETE FROM pending_payments WHERE tx_hash = ?').run(prior.tx_hash);
+  }
+  return submit(key, op, false, (hash, maxTime) => {
+    db.prepare('INSERT INTO pending_payments VALUES (?, ?, ?)').run(to, hash, maxTime);
+  });
 }
 
 export function deposit({ token, treasury }, payer, dest, amount, viaPay = false) {

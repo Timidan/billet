@@ -61,15 +61,15 @@ function invoiceRow(i) {
     `<div class="address">${copy(i.w_address)}<button class="quiet" title="View QR code" aria-label="QR for ${escape(i.ref)}" data-qr="${i.id}">${icon('qr')}</button></div>`,
     `<b>${money(i.paid)}</b> <span>/ ${money(i.amount_due)}</span>`,
     `<strong class="${i.status}">${label(i.status)}</strong>`,
-    settled ? link(hash) : `<div class="pay"><select aria-label="Payment for ${escape(i.ref)}"><option value="exact">Exact</option><option value="underpay">Underpay</option><option value="overpay">Overpay</option></select><button data-pay="${i.id}">Pay</button></div>`,
+    settled ? (hash ? link(hash) : '—') : `<div class="pay"><select aria-label="Payment for ${escape(i.ref)}"><option value="exact">Exact</option><option value="underpay">Underpay</option><option value="overpay">Overpay</option></select><button data-pay="${i.id}">Demo pay</button></div>`,
   ];
 }
 
 function assignRow(p) {
-  const match = invoices.find(i => ['OPEN', 'PARTIAL'].includes(i.status) && remaining(i) === BigInt(p.amount));
+  // The reference is never suggested: equal amounts are not evidence of a match.
   return [p.ledger, copy(p.from_addr), p.mux_id == null ? 'No invoice ID' : 'Unknown invoice #' + escape(p.mux_id),
     money(p.amount), link(p.tx_hash),
-    `<form data-event="${escape(p.event_id)}"><input required aria-label="Invoice reference" placeholder="Invoice ref" list="refs" value="${escape(match?.ref)}"><button>Assign</button></form>`];
+    `<form data-event="${escape(p.event_id)}"><input required aria-label="Invoice reference" placeholder="Invoice ref" list="refs" autocomplete="off"><input aria-label="Confirmation note, optional" placeholder="Optional note" maxlength="140"><button>Assign</button></form>`];
 }
 
 function render() {
@@ -83,7 +83,7 @@ function render() {
   let headings, rows, cells, empty;
   if (view === 'invoices') {
     rows = filtered();
-    headings = ['Reference', 'Customer', 'Deposit address', 'Paid / due', 'Status', 'Pay as demo customer'];
+    headings = ['Reference', 'Customer', 'Deposit address', 'Paid / due', 'Status', 'Payment'];
     cells = invoiceRow;
     empty = 'No matching invoices.';
   } else if (view === 'unmatched' && audit) {
@@ -100,8 +100,8 @@ function render() {
     empty = 'All deposits are assigned.';
   } else {
     rows = distributions;
-    headings = ['Ledger', 'Split', 'Payments to recipients', 'Total', 'Transaction'];
-    cells = d => [d.ledger, 'v' + d.version, JSON.parse(d.legs_json).map(([id, amount]) =>
+    headings = ['Ledger', 'Type', 'Payments to recipients', 'Total', 'Transaction'];
+    cells = d => [d.ledger, d.kind === 'claim' ? 'Claim' : 'Split v' + d.version, JSON.parse(d.legs_json).map(([id, amount]) =>
       `<div class="leg">${copy(id)} <b>${money(amount)}</b></div>`).join(''), money(d.total), link(d.tx_hash)];
     empty = 'No distributions yet.';
   }
@@ -125,11 +125,15 @@ async function load() {
   if (next === snapshot) return;
   snapshot = next;
   [state, invoices, payments, distributions] = data;
-  const s = state, funds = BigInt(s.balance);
+  // Only `available` can be distributed; the balance also holds payouts recipients have yet to claim.
+  const s = state, reserved = BigInt(s.totalUnclaimed);
+  const funds = BigInt(s.available) > 0n ? BigInt(s.available) : 0n;
   $('#contract').innerHTML = copy(s.treasury);
   $('#token').innerHTML = copy(s.token);
   $('#balance').textContent = money(s.balance);
   $('#currency').textContent = s.symbol;
+  $('#reserve').hidden = reserved <= 0n;
+  $('#reserve').textContent = `${money(reserved)} ${s.symbol} reserved for claims`;
   $('#distribute').disabled = funds === 0n;
   $('#legs').innerHTML = preview(funds, s.split).map(([payee, bps, amount]) =>
     `<div class="leg">${copy(payee)}<span>${bps / 100}%</span><b>${money(amount)}</b></div>`).join('');
@@ -152,8 +156,8 @@ function detail(id) {
       <dt>Paid / due</dt><dd>${money(i.paid)} / ${money(i.amount_due)} ${symbol}</dd>
       <dt>${left < 0n ? 'Excess' : 'Remaining'}</dt><dd><b>${money(left < 0n ? -left : left)} ${symbol}</b></dd>
     </dl>
-    ${list.length ? `<table><thead><tr><th>Ledger</th><th>Amount</th><th>Status</th><th>Transaction</th></tr></thead><tbody>${list.map(p =>
-      `<tr><td>${p.ledger}</td><td>${money(p.amount)}</td><td>${label(p.status)}${p.resolved_note ? `<span>${escape(p.resolved_note)}</span>` : ''}</td><td>${link(p.tx_hash)}</td></tr>`).join('')}</tbody></table>`
+    ${list.length ? `<table><thead><tr><th>Ledger</th><th>Amount</th><th>From</th><th>Status</th><th>Transaction</th></tr></thead><tbody>${list.map(p =>
+      `<tr><td data-label="Ledger">${p.ledger}</td><td data-label="Amount">${money(p.amount)}</td><td data-label="From"><code title="${escape(p.from_addr)}">${escape(short(p.from_addr))}</code><button class="quiet" data-copy="${escape(p.from_addr)}" aria-label="Copy sender ${escape(p.from_addr)}">Copy</button></td><td data-label="Status">${label(p.status)}${p.resolved_note ? `<span>${escape(p.resolved_note)}</span>` : ''}</td><td data-label="Transaction">${link(p.tx_hash)}</td></tr>`).join('')}</tbody></table>`
       : '<p class="empty">No payments yet.</p>'}`;
   if (!$('#detail').open) $('#detail').showModal();
 }
@@ -179,8 +183,8 @@ function qr(id) {
 function exportCsv() {
   // Quote every cell; prefix formula characters so spreadsheets treat them as text.
   const cell = value => '"' + String(value ?? '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""') + '"';
-  const lines = [['ref', 'customer', 'w_address', 'paid', 'amount_due', 'status'],
-    ...filtered().map(i => [i.ref, i.customer, i.w_address, i.paid, i.amount_due, label(i.status)])];
+  const lines = [['ref', 'customer', 'w_address', 'paid_units', 'amount_due_units', 'asset', 'status'],
+    ...filtered().map(i => [i.ref, i.customer, i.w_address, decimal(i.paid), decimal(i.amount_due), state.symbol, label(i.status)])];
   const url = URL.createObjectURL(new Blob([lines.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' }));
   Object.assign(document.createElement('a'), { href: url, download: 'billet-invoices.csv' }).click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -204,7 +208,11 @@ async function change(path, data = {}) {
     // A confirmed transaction stays confirmed even if the refresh hits a slow RPC.
     try { await load(); } catch (err) { if (!out.link) throw err; }
     done();
-  } catch (err) { notice(err.message, true); }
+  } catch (err) {
+    notice(err.message, true);
+    // Show what the ledger holds now; load() leaves the error notice in place.
+    await load().catch(() => {});
+  }
   finally { busy = false; $('main').removeAttribute('aria-busy'); }
 }
 
@@ -217,8 +225,14 @@ document.addEventListener('click', async event => {
   }
   const data = button.dataset;
   if (data.view) { view = data.view; page = 0; render(); }
+  if (button.id === 'more') {
+    const open = $('#treasury').classList.toggle('open');
+    button.setAttribute('aria-expanded', open);
+    button.textContent = open ? 'Hide details' : 'Details';
+  }
   if (data.post) change(data.post);
-  if (data.pay) change('demo/pay', { id: Number(data.pay), mode: button.previousElementSibling.value });
+  if (data.pay) change('demo/pay', { id: Number(data.pay), mode: button.previousElementSibling.value,
+    expectedPaid: String(invoices.find(i => i.id === Number(data.pay)).paid) });
   if (data.detail) detail(Number(data.detail));
   if (data.qr) qr(Number(data.qr));
   if (data.copy) {
@@ -231,7 +245,9 @@ document.addEventListener('click', async event => {
 });
 $('#content').onsubmit = e => {
   e.preventDefault();
-  change('resolve', { eventId: e.target.dataset.event, ref: e.target.querySelector('input').value.trim() });
+  const [ref, note] = e.target.querySelectorAll('input');
+  // An empty note is left out so the backend keeps its own default.
+  change('resolve', { eventId: e.target.dataset.event, ref: ref.value.trim(), note: note.value.trim() || undefined });
 };
 $('#query').oninput = $('#filter').onchange = $('#audit').onchange = () => { page = 0; render(); };
 $('#previous').onclick = () => { page--; render(); };

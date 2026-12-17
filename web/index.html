@@ -24,7 +24,8 @@
 <main class="wrap">
   <section id="treasury" hidden>
     <div class="overview">
-      <div><p>Treasury balance</p><div class="amount"><strong id="balance"></strong> <span id="currency"></span></div></div>
+      <div><p>Treasury balance</p><div class="amount"><strong id="balance"></strong> <span id="currency"></span></div><p id="reserve" hidden></p></div>
+      <button id="more" class="quiet" aria-expanded="false">Details</button>
       <div class="split"><p>Next distribution</p><div id="legs"></div></div>
       <div class="actions"><button data-post="reconcile"><svg class="icon"><use href="#refresh"/></svg>Reconcile</button><button data-post="demo/distribute" class="primary" id="distribute">Distribute</button></div>
     </div>
