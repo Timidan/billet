@@ -25,10 +25,10 @@
   <section id="treasury" hidden>
     <div class="overview">
       <div><p>Treasury balance</p><div class="amount"><strong id="balance"></strong> <span id="currency"></span></div></div>
-      <div class="split"><div><span>Payee A</span><b id="shareA"></b></div><meter min="0" max="100" id="ruler" aria-label="Payee A share"></meter><div><span>Payee B</span><b id="shareB"></b></div></div>
+      <div class="split"><p>Next distribution</p><div id="legs"></div></div>
       <div class="actions"><button data-post="reconcile"><svg class="icon"><use href="#refresh"/></svg>Reconcile</button><button data-post="demo/distribute" class="primary" id="distribute">Distribute</button></div>
     </div>
-    <div class="meta"><span>Treasury <span id="contract"></span></span><span>Token SAC <span id="token"></span></span><span id="proof"></span></div>
+    <div class="meta"><span>Treasury <span id="contract"></span></span><span>Token SAC <span id="token"></span></span><span id="totals"></span></div>
   </section>
   <div id="notice" role="status" aria-live="polite">Opening ledger…</div>
   <section id="ledger" hidden>
@@ -37,12 +37,15 @@
         <label class="search"><svg class="icon"><use href="#search"/></svg><input id="query" aria-label="Search ledger" type="search" placeholder="Find invoice or customer"></label>
         <select id="filter" aria-label="Filter by status"><option value="">All statuses</option><option>Open</option><option>Partial</option><option>Paid</option><option>Overpaid</option></select>
         <button id="import">Import</button><input hidden type="file" id="upload" accept=".csv,.json">
+        <button id="export">Export CSV</button>
       </div>
+      <select id="audit" aria-label="Show payments" hidden><option value="UNMATCHED">Needs assignment</option><option value="RESOLVED">Resolved</option></select>
     </div>
     <div id="content"></div>
     <footer><span id="range"></span><div><button id="previous">Previous</button><button id="next">Next</button></div></footer>
   </section>
 </main>
-<dialog id="address"><form method="dialog"><button aria-label="Close">×</button></form><h2></h2><div id="code"></div><code></code><button id="copyFull">Copy address</button></dialog>
+<dialog id="address"><form method="dialog"><button aria-label="Close">×</button></form><h2></h2><div id="code"></div><code></code><p id="due"></p><button id="copyFull">Copy W address</button></dialog>
+<dialog id="detail"><form method="dialog"><button aria-label="Close">×</button></form><div id="sheet"></div></dialog>
 </body>
 </html>
