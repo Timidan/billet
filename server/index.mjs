@@ -1,0 +1,142 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { Contract, Keypair } from '@stellar/stellar-sdk';
+import { importInvoices, openDb, resolve } from './ar.mjs';
+import { reconcile } from './reconcile.mjs';
+import { balance, deposit, explorer, options, receipts, submit, syncThrough } from './testnet.mjs';
+
+const files = new Map([
+  ['/', ['text/html', new URL('../web/index.html', import.meta.url)]],
+  ['/style.css', ['text/css', new URL('../web/style.css', import.meta.url)]],
+  ['/app.js', ['text/javascript', new URL('../web/app.js', import.meta.url)]],
+  ['/qr.js', ['text/javascript', createRequire(import.meta.url).resolve('qrcode-generator')]],
+]);
+
+function testnet(db, config, path) {
+  return {
+    balance: () => balance(config),
+    reconcile: () => reconcile(db, config),
+    async send(to, amount) {
+      const key = Keypair.fromSecret(readFileSync(path + '.payer', 'utf8'));
+      if (key.publicKey() !== config.payer) throw new Error('Payer and receipts belong to different runs');
+      const op = to ? deposit(config, config.payer, to, amount) : new Contract(config.treasury).call('distribute');
+      const { txHash } = await submit(key, op);
+      await syncThrough(db, config, txHash);
+      return txHash;
+    },
+  };
+}
+
+async function body(req) {
+  if (req.headers['content-type']?.split(';')[0] !== 'application/json') throw new Error('Expected JSON');
+  if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) throw new Error('Invalid origin');
+  let raw = '';
+  req.setEncoding('utf8');
+  for await (const chunk of req) {
+    raw += chunk;
+    if (raw.length > 1_000_000) throw new Error('Import exceeds 1 MB');
+  }
+  return JSON.parse(raw || '{}');
+}
+
+export function createApp(db, config, actions) {
+  const limits = new Map();
+  let queue = Promise.resolve();
+
+  async function change(path, input) {
+    if (path === '/api/invoices/import') {
+      return { imported: importInvoices(db, config.treasury, input.rows ?? input.csv ?? input, input.csv ? 'csv' : 'json') };
+    }
+    if (path === '/api/resolve') {
+      const invoice = db.prepare('SELECT id FROM invoices WHERE ref = ?').get(input.ref);
+      if (!invoice) throw new Error('Enter an existing invoice reference');
+      resolve(db, input.eventId, invoice.id, input.note || 'Assigned to ' + input.ref);
+      return { status: 'RESOLVED' };
+    }
+    if (path === '/api/reconcile') {
+      await actions.reconcile();
+      return { reconciled: true };
+    }
+    if (path === '/api/demo/distribute') {
+      if (await actions.balance() === 0n) throw new Error('No funds to distribute');
+      return { link: explorer(await actions.send()) };
+    }
+    if (path === '/api/demo/pay') {
+      const invoice = db.prepare('SELECT * FROM invoice_status WHERE id = ?').get(input.id);
+      if (!invoice) throw new Error('Unknown invoice');
+      const due = BigInt(invoice.amount_due) - BigInt(invoice.paid);
+      if (due <= 0n) throw new Error('Invoice already settled');
+      const amount = new Map([['exact', due], ['underpay', due * 2n / 5n],
+        ['overpay', due + (due + 4n) / 5n]]).get(input.mode ?? 'exact');
+      if (!amount) throw new Error('Choose a valid payment amount');
+      return { link: explorer(await actions.send(invoice.w_address, amount)) };
+    }
+    throw new Error('Unknown action');
+  }
+
+  return createServer(async (req, res) => {
+    const path = new URL(req.url, 'http://localhost').pathname;
+    res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+    res.setHeader('Cache-Control', 'no-store');
+    const json = (data, code = 200) => {
+      res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(data));
+    };
+    try {
+      if (req.method === 'GET' && files.has(path)) {
+        const [type, file] = files.get(path);
+        const data = readFileSync(file);
+        res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' });
+        return res.end(data);
+      }
+      if (!path.startsWith('/api/')) return json({ error: 'Not found' }, 404);
+      if (!config) return json({ error: 'Run pnpm demo, then restart pnpm web to open your ledger.' }, 503);
+      if (req.method === 'GET') {
+        if (path === '/api/state') {
+          const { treasury, token, split, storage, symbol } = config;
+          return json({ treasury, token, split, storage, symbol, balance: String(await actions.balance()) });
+        }
+        if (path === '/api/invoices') return json(db.prepare('SELECT * FROM invoice_status ORDER BY id').all());
+        if (path === '/api/payments' || path === '/api/distributions') {
+          const table = path.split('/').pop();
+          const rows = db.prepare(`SELECT t.*, e.tx_hash, e.ledger FROM ${table} t JOIN events e USING(event_id)
+            ORDER BY e.event_id DESC`).all();
+          return json(rows.map(r => ({ ...r, link: explorer(r.tx_hash) })));
+        }
+      }
+      if (req.method !== 'POST') return json({ error: 'Not found' }, 404);
+      const input = await body(req);
+      if (path.startsWith('/api/demo/')) {
+        const now = Date.now();
+        const ip = req.socket.remoteAddress;
+        for (const [key, times] of limits) if (times.at(-1) <= now - 60000) limits.delete(key);
+        const recent = (limits.get(ip) ?? []).filter(t => t > now - 60000);
+        if (recent.length >= 10) return json({ error: '10 demo requests per minute. Try again shortly.' }, 429);
+        limits.set(ip, [...recent, now]);
+      }
+      const work = queue.then(() => change(path, input));
+      queue = work.catch(() => {});
+      json(await work);
+    } catch (err) {
+      json({ error: err.message }, 400);
+    }
+  });
+}
+
+if (import.meta.main) {
+  const args = options();
+  if (args.offline) throw new Error('Use pnpm verify --offline for local replay');
+  const config = existsSync(args.file) && existsSync(args.db) ? receipts(args.file) : null;
+  const db = config && openDb(args.db);
+  if (db && !db.prepare('SELECT 1 FROM cursor WHERE k = ?').get(config.treasury + ':' + config.token)) {
+    throw new Error('Database and receipts belong to different runs');
+  }
+  const host = process.env.HOST || '127.0.0.1';
+  const port = Number(process.env.PORT || 3000);
+  const app = createApp(db, config, testnet(db, config, args.db));
+  app.listen(port, host, () => {
+    console.log(`Billet · http://${host}:${app.address().port}`);
+    if (!config) console.log('Run pnpm demo and restart to load Testnet receipts.');
+  });
+}

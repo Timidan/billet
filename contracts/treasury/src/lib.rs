@@ -1,0 +1,144 @@
+#![no_std]
+
+use soroban_sdk::{
+    contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error,
+    token::TokenClient, Address, Env, MuxedAddress, Vec,
+};
+
+#[contract]
+pub struct Treasury;
+
+#[contracttype]
+enum Key {
+    Admin,
+    Token,
+    Split,
+}
+
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum Error {
+    BadSplit = 1,
+    BadAmount = 2,
+    BadDestination = 3,
+}
+
+#[contractevent(topics = ["distributed"], data_format = "vec")]
+pub struct Distributed {
+    #[topic]
+    pub version: u32,
+    pub total: i128,
+    pub legs: Vec<(Address, i128)>,
+}
+
+fn touch(env: &Env) {
+    env.storage().instance().extend_ttl(17_280, 518_400);
+}
+
+fn validate(env: &Env, split: &Vec<(Address, u32)>) {
+    if split.is_empty() || split.len() > 10 {
+        panic_with_error!(env, Error::BadSplit);
+    }
+    let mut remaining = 10_000;
+    let mut seen = Vec::new(env);
+    let this = env.current_contract_address();
+    for (payee, bps) in split.iter() {
+        if bps == 0 || bps > remaining || payee == this || seen.contains(&payee) {
+            panic_with_error!(env, Error::BadSplit);
+        }
+        remaining -= bps;
+        seen.push_back(payee);
+    }
+    if remaining != 0 {
+        panic_with_error!(env, Error::BadSplit);
+    }
+}
+
+fn token(env: &Env) -> TokenClient<'_> {
+    TokenClient::new(env, &env.storage().instance().get(&Key::Token).unwrap())
+}
+
+#[contractimpl]
+impl Treasury {
+    pub fn __constructor(env: Env, admin: Address, token: Address, split: Vec<(Address, u32)>) {
+        validate(&env, &split);
+        let store = env.storage().instance();
+        store.set(&Key::Admin, &admin);
+        store.set(&Key::Token, &token);
+        store.set(&Key::Split, &(1u32, split));
+        touch(&env);
+    }
+
+    pub fn pay(env: Env, payer: Address, dest: MuxedAddress, amount: i128) {
+        touch(&env);
+        if amount <= 0 {
+            panic_with_error!(&env, Error::BadAmount);
+        }
+        if dest.address() != env.current_contract_address() || dest.id().is_none() {
+            panic_with_error!(&env, Error::BadDestination);
+        }
+        payer.require_auth();
+        token(&env).transfer(&payer, &dest, &amount);
+    }
+
+    pub fn distribute(env: Env) -> i128 {
+        touch(&env);
+        let this = env.current_contract_address();
+        let asset = token(&env);
+        let total = asset.balance(&this);
+        if total == 0 {
+            return 0;
+        }
+        let (version, split): (u32, Vec<(Address, u32)>) =
+            env.storage().instance().get(&Key::Split).unwrap();
+        let mut legs = Vec::new(&env);
+        let mut remaining = total;
+        for (payee, bps) in split.iter() {
+            let bps = i128::from(bps);
+            let amount = if legs.len() + 1 == split.len() {
+                remaining
+            } else {
+                // Floor the exact share without overflowing i128 on a large balance.
+                total / 10_000 * bps + total % 10_000 * bps / 10_000
+            };
+            if amount > 0 {
+                asset.transfer(&this, &payee, &amount);
+            }
+            remaining -= amount;
+            legs.push_back((payee, amount));
+        }
+        Distributed {
+            version,
+            total,
+            legs,
+        }
+        .publish(&env);
+        total
+    }
+
+    pub fn set_split(env: Env, split: Vec<(Address, u32)>) {
+        let store = env.storage().instance();
+        store.get::<_, Address>(&Key::Admin).unwrap().require_auth();
+        validate(&env, &split);
+        // distribute also extends the instance TTL, including for an empty treasury.
+        Self::distribute(env.clone());
+        let (version, _): (u32, Vec<(Address, u32)>) = store.get(&Key::Split).unwrap();
+        store.set(&Key::Split, &(version + 1, split));
+    }
+
+    pub fn config(env: Env) -> (Address, Address, u32, Vec<(Address, u32)>) {
+        touch(&env);
+        let store = env.storage().instance();
+        let (version, split) = store.get(&Key::Split).unwrap();
+        (
+            store.get(&Key::Admin).unwrap(),
+            store.get(&Key::Token).unwrap(),
+            version,
+            split,
+        )
+    }
+}
+
+#[cfg(test)]
+mod test;

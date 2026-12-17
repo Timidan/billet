@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Billet · Receivables</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/qr.js"></script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V3H3v13h2"/></symbol>
+  <symbol id="qr" viewBox="0 0 24 24"><path d="M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM15 21v-6h6v6h-3M12 3v8M3 12h11M21 12h-4"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 16-1M20 15a8.5 8.5 0 0 1-16 1"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+</svg>
+<header><div class="wrap bar">
+  <a class="brand" href="/" aria-label="Billet home"><svg width="29" height="32" viewBox="0 0 29 32" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M1 1h17a8 8 0 0 1 5 14 8.5 8.5 0 0 1-4 16H1v-6a4 4 0 0 0 0-8v-2a4 4 0 0 0 0-8zm9 6v6h7a3 3 0 0 0 0-6zm0 12v6h8a3 3 0 0 0 0-6z"/></svg>Billet</a>
+  <nav><button data-view="invoices" aria-current="page">Invoices</button><button data-view="unmatched">Unmatched <span id="count"></span></button><button data-view="distributions">Distributions</button></nav>
+  <span class="network">Stellar Testnet</span>
+</div></header>
+<main class="wrap">
+  <section id="treasury" hidden>
+    <div class="overview">
+      <div><p>Treasury balance</p><div class="amount"><strong id="balance"></strong> <span id="currency"></span></div></div>
+      <div class="split"><div><span>Payee A</span><b id="shareA"></b></div><meter min="0" max="100" id="ruler" aria-label="Payee A share"></meter><div><span>Payee B</span><b id="shareB"></b></div></div>
+      <div class="actions"><button data-post="reconcile"><svg class="icon"><use href="#refresh"/></svg>Reconcile</button><button data-post="demo/distribute" class="primary" id="distribute">Distribute</button></div>
+    </div>
+    <div class="meta"><span>Treasury <span id="contract"></span></span><span>Token SAC <span id="token"></span></span><span id="proof"></span></div>
+  </section>
+  <div id="notice" role="status" aria-live="polite">Opening ledger…</div>
+  <section id="ledger" hidden>
+    <div class="toolbar"><h1 id="title">Invoices</h1>
+      <div id="tools">
+        <label class="search"><svg class="icon"><use href="#search"/></svg><input id="query" aria-label="Search ledger" type="search" placeholder="Find invoice or customer"></label>
+        <select id="filter" aria-label="Filter by status"><option value="">All statuses</option><option>Open</option><option>Partial</option><option>Paid</option><option>Overpaid</option></select>
+        <button id="import">Import</button><input hidden type="file" id="upload" accept=".csv,.json">
+      </div>
+    </div>
+    <div id="content"></div>
+    <footer><span id="range"></span><div><button id="previous">Previous</button><button id="next">Next</button></div></footer>
+  </section>
+</main>
+<dialog id="address"><form method="dialog"><button aria-label="Close">×</button></form><h2></h2><div id="code"></div><code></code><button id="copyFull">Copy address</button></dialog>
+</body>
+</html>
