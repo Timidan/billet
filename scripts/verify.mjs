@@ -1,3 +1,4 @@
+import { isMain } from '../server/main.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { encodeMuxedContractAddress, StrKey, TransactionBuilder, Networks, xdr } from '@stellar/stellar-sdk';
@@ -14,6 +15,8 @@ export function snapshot(db, baseline) {
   const result = {};
   for (const table of ['invoices', 'events', 'resolutions']) {
     const rows = db.prepare('SELECT * FROM ' + table + ' ORDER BY rowid LIMIT ?').all(baseline?.[table]?.count ?? -1);
+    // Keep the original receipt bytes for invoices issued before reconciliation.
+    if (table === 'invoices') for (const row of rows) if (row.created_ledger === 0) delete row.created_ledger;
     result[table] = { count: rows.length, sha256: createHash('sha256').update(JSON.stringify(rows)).digest('hex') };
   }
   return result;
@@ -50,17 +53,24 @@ export async function verify(db, config, offline = false) {
   const rows = db.prepare('SELECT * FROM events ORDER BY event_id').all();
   const fresh = openDb(':memory:');
   try {
-    const add = fresh.prepare('INSERT INTO invoices VALUES (?, ?, ?, ?, ?, ?)');
-    for (const r of db.prepare('SELECT * FROM invoices').iterate()) {
+    // Replay pre-claim ledgers without migrating the original read-only database.
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('invoices') WHERE name='created_ledger'").get()) {
+      const { sql } = fresh.prepare("SELECT sql FROM sqlite_schema WHERE name='invoice_status'").get();
+      db.exec(sql.replace('CREATE VIEW', 'CREATE TEMP VIEW IF NOT EXISTS'));
+      db.exec('CREATE TEMP TABLE IF NOT EXISTS claims(event_id TEXT, payee TEXT, amount TEXT)');
+    }
+    const add = fresh.prepare('INSERT INTO invoices VALUES (?, ?, ?, ?, ?, ?, ?)');
+    for (const r of db.prepare('SELECT * FROM invoices').all()) {
       assert.equal(r.w_address, encodeMuxedContractAddress(config.treasury, String(r.id)));
-      add.run(r.id, r.ref, r.customer, r.amount_due, r.w_address, r.created_at);
+      add.run(r.id, r.ref, r.customer, r.amount_due, r.w_address, r.created_at, r.created_ledger ?? 0);
     }
     recordEvents(fresh, config, rows.map(rawEvent));
-    for (const r of db.prepare('SELECT * FROM resolutions').iterate()) {
+    for (const r of db.prepare('SELECT * FROM resolutions').all()) {
       resolve(fresh, r.event_id, r.invoice_id, r.note);
     }
-    for (const table of ['events', 'payments', 'distributions', 'invoice_status']) {
-      const sql = 'SELECT * FROM ' + table + ' ORDER BY 1';
+    for (const table of ['events', 'payments', 'distributions', 'claims', 'invoice_status']) {
+      const columns = table === 'invoice_status' ? 'id, paid, status' : '*';
+      const sql = 'SELECT ' + columns + ' FROM ' + table + ' ORDER BY 1';
       assert.deepEqual(fresh.prepare(sql).all(), db.prepare(sql).all(), table + ' replay mismatch');
     }
   } finally {
@@ -70,14 +80,15 @@ export async function verify(db, config, offline = false) {
   if (!offline) {
     for (const [hash, events] of groups) checkTransaction(await server.getTransaction(hash), events);
   }
-  const inbound = BigInt(db.prepare('SELECT stroop_sum(amount) AS n FROM payments').get().n);
-  const distributed = BigInt(db.prepare('SELECT stroop_sum(total) AS n FROM distributions').get().n);
+  const sum = sql => db.prepare(sql).all().reduce((n, row) => n + BigInt(row.amount), 0n);
+  const inbound = sum('SELECT amount FROM payments');
+  const distributed = sum('SELECT total AS amount FROM distributions UNION ALL SELECT amount FROM claims');
   const remaining = offline ? BigInt(config.balance) : await balance(config);
   assert.equal(remaining + distributed, inbound, 'Treasury conservation mismatch');
   return { events: rows.length, transactions: groups.size, inbound, distributed, remaining };
 }
 
-if (import.meta.main) {
+if (isMain(import.meta.url)) {
   const args = options();
   const config = receipts(args.file);
   const db = openDb(args.db, true);
@@ -89,7 +100,7 @@ if (import.meta.main) {
       'Matched contract XDR for ' + result.transactions + ' Testnet transactions.');
     console.log('Stroops received', result.inbound.toString(), 'distributed', result.distributed.toString(),
       'remaining', result.remaining.toString());
-    for (const row of db.prepare('SELECT * FROM payments JOIN events USING(event_id) ORDER BY event_id').iterate()) {
+    for (const row of db.prepare('SELECT * FROM payments JOIN events USING(event_id) ORDER BY event_id').all()) {
       console.log(row.status, row.amount, explorer(row.tx_hash));
     }
   } finally {

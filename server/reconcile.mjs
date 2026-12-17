@@ -1,3 +1,4 @@
+import { isMain } from './main.mjs';
 import { encodeMuxedContractAddress, StrKey } from '@stellar/stellar-sdk';
 import { immediate, openDb } from './ar.mjs';
 import { decodeEvent, getEvents } from './stellar.mjs';
@@ -8,10 +9,11 @@ export function recordEvents(db, config, events) {
   const insert = db.prepare(`INSERT INTO events
     (event_id, tx_hash, event_index, ledger, contract, topic_xdr, value_xdr)
     VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`);
-  const invoice = db.prepare('SELECT id FROM invoices WHERE w_address = ?');
+  const invoice = db.prepare('SELECT id FROM invoices WHERE w_address = ? AND created_ledger <= ?');
   invoice.setReadBigInts(true);
   const payment = db.prepare(`INSERT INTO payments
     (event_id, from_addr, amount, mux_id, invoice_id, status) VALUES (?, ?, ?, ?, ?, ?)`);
+  const claim = db.prepare('INSERT INTO claims VALUES (?, ?, ?)');
   const distribution = db.prepare('INSERT INTO distributions VALUES (?, ?, ?, ?)');
   for (const event of events) {
     // RPC ids are ledger-position + "-" + zero-padded event index within the tx.
@@ -22,9 +24,11 @@ export function recordEvents(db, config, events) {
     if (!result.changes) continue;
     const data = decodeEvent(event, config);
     if (!data) continue;
-    if ('amount' in data) {
+    if ('payee' in data) {
+      claim.run(event.id, data.payee, data.amount.toString());
+    } else if ('amount' in data) {
       const mux = data.mux?.toString() ?? null;
-      const id = mux === null ? null : invoice.get(encodeMuxedContractAddress(treasury, mux))?.id ?? null;
+      const id = mux === null ? null : invoice.get(encodeMuxedContractAddress(treasury, mux), event.ledger)?.id ?? null;
       payment.run(event.id, data.from, data.amount.toString(), mux, id, id === null ? 'UNMATCHED' : 'MATCHED');
     } else {
       const legs = data.legs.map(([address, amount]) => [address, amount.toString()]);
@@ -57,7 +61,7 @@ export async function reconcile(db, config, crashAfterEvents = false) {
   }
 }
 
-if (import.meta.main) {
+if (isMain(import.meta.url)) {
   const { BILLET_DB, RPC_URL, TREASURY, TOKEN, START_LEDGER } = process.env;
   const db = openDb(BILLET_DB ?? 'billet.sqlite');
   try {

@@ -1,3 +1,4 @@
+import { isMain } from '../server/main.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -12,7 +13,7 @@ export function checkedWasm(file = existsSync(prebuilt) ? prebuilt : built) {
   return wasm;
 }
 
-if (import.meta.main) {
+if (isMain(import.meta.url)) {
   assert.ok(checkedWasm(built).equals(checkedWasm(prebuilt)));
   console.log('Rebuilt WASM matches prebuilt and SHA-256');
 }

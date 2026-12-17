@@ -46,7 +46,7 @@ async function fixture(t) {
       Object.assign(result, pages.get(key) ?? { events: [], cursor: 'empty' });
     }
     res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify({ jsonrpc: '2.0', id, result }));
+    res.end(JSON.stringify({ jsonrpc: '2.0', id, ...(result.error ? { error: result.error } : { result }) }));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => {
@@ -56,7 +56,7 @@ async function fixture(t) {
   });
   const url = 'http://127.0.0.1:' + server.address().port;
   const config = { url, treasury, token, startLedger: 100 };
-  const run = (...flags) => promisify(execFile)(process.execPath, ['server/reconcile.mjs', ...flags], {
+  const run = (...flags) => promisify(execFile)(process.execPath, ['--experimental-sqlite', 'server/reconcile.mjs', ...flags], {
     env: { ...process.env, BILLET_DB: path, RPC_URL: url, TREASURY: treasury, TOKEN: token, START_LEDGER: '100' },
   });
   return { db, pages, run, config };
@@ -128,4 +128,8 @@ test('retention gap from getEvents exits 3 without advancing', async t => {
   pages.set(100, { oldestLedger: 104, events: [], cursor: 'lost' });
   await assert.rejects(run(), { code: 3, stderr: /GAP: ledgers 100\.\.103 unrecoverable from this RPC/ });
   assert.equal(db.prepare('SELECT paging_token FROM cursor').get().paging_token, null);
+  db.exec("UPDATE cursor SET paging_token = 'old'");
+  pages.set('old', { error: { message: 'Cursor expired outside retention window' } });
+  await assert.rejects(run(), { code: 3, stderr: /GAP: saved cursor/ });
+  assert.equal(db.prepare('SELECT paging_token FROM cursor').get().paging_token, 'old');
 });

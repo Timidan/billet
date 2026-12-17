@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS invoices (
   customer TEXT,
   amount_due TEXT NOT NULL,
   w_address TEXT UNIQUE NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  created_ledger INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS events (
@@ -41,6 +42,12 @@ CREATE TABLE IF NOT EXISTS distributions (
   legs_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS claims (
+  event_id TEXT PRIMARY KEY NOT NULL REFERENCES events(event_id),
+  payee TEXT NOT NULL,
+  amount TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS cursor (
   k TEXT PRIMARY KEY NOT NULL,
   start_ledger INTEGER NOT NULL,
@@ -48,9 +55,23 @@ CREATE TABLE IF NOT EXISTS cursor (
 );
 
 CREATE VIEW IF NOT EXISTS invoice_status AS
-WITH totals AS (
-  SELECT invoice_id, stroop_sum(amount) AS paid
-  FROM payments WHERE status IN ('MATCHED','RESOLVED') GROUP BY invoice_id
+-- Sum one decimal place at a time. SQLite SUM on full i128 strings can round
+-- to floating point, and Node 22.12 has no user-defined aggregates.
+WITH RECURSIVE digits(invoice_id, amount, pos) AS (
+  SELECT invoice_id, amount, 1 FROM payments WHERE status IN ('MATCHED','RESOLVED')
+  UNION ALL
+  SELECT invoice_id, amount, pos + 1 FROM digits WHERE pos < length(amount)
+), places AS (
+  SELECT invoice_id, pos, sum(CAST(substr(amount, -pos, 1) AS INTEGER)) AS n
+  FROM digits GROUP BY invoice_id, pos
+), carry(invoice_id, pos, n, suffix) AS (
+  SELECT invoice_id, pos, n, '' FROM places WHERE pos = 1
+  UNION ALL
+  SELECT c.invoice_id, p.pos, p.n + c.n / 10, (c.n % 10) || c.suffix
+  FROM carry c JOIN places p ON p.invoice_id = c.invoice_id AND p.pos = c.pos + 1
+), totals AS (
+  SELECT invoice_id, n || suffix AS paid FROM carry
+  WHERE (invoice_id, pos) IN (SELECT invoice_id, max(pos) FROM places GROUP BY invoice_id)
 ), balances AS (
   SELECT i.*, COALESCE(t.paid, '0') AS paid
   FROM invoices i LEFT JOIN totals t ON i.id = t.invoice_id

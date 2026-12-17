@@ -1,6 +1,6 @@
 # Billet runbook
 
-Run commands from the repository root with Node.js 22.23.1 and pnpm 11. The repository includes the treasury WASM and its SHA-256 file.
+Run commands from the repository root with Node.js 22.12+ or Node 24 LTS and pnpm. Use pnpm 10 on Node 22.12. The repository includes the treasury WASM and its SHA-256 file.
 
 ## Local checks
 
@@ -27,8 +27,6 @@ The build compares the optimized output at `target/wasm32v1-none/release/treasur
 
 ## Testnet demonstration
 
-Run the following sequence when Testnet writes are authorized.
-
 ```sh
 pnpm install && pnpm demo && pnpm verify
 pnpm web
@@ -36,7 +34,7 @@ pnpm web
 
 The demo funds new accounts, issues test USDC, deploys a SAC and treasury, exercises both deposit paths and distributes the balance. It uses no existing wallet. With `BILLET_TOKEN` set to the native Testnet SAC, the demo uses funded XLM. An existing non-native Testnet SAC requires funding the printed payer address with at least 521 units within five minutes. The default issuer handles funding automatically.
 
-`pnpm dev` and `pnpm web` start the same server at http://127.0.0.1:3000. Start it after the demo completes. Use `PORT` to change the port. Keep the payer file private and never expose the shared demo as an authenticated merchant service.
+`pnpm dev` and `pnpm web` start the same server at http://127.0.0.1:3000. Use `PORT` for the listening port and `PUBLIC_HOST` for the public hostname behind a proxy.
 
 ## Verification
 
@@ -53,4 +51,4 @@ pnpm verify --db data/run.sqlite --file data/receipts.json
 pnpm web --db data/run.sqlite --file data/receipts.json
 ```
 
-Use **Reconcile** before verifying external deposits. A retention gap exits the reconciler with code 3. Recover missing history before advancing the cursor. Keep `data/`, receipts, payer keys, internal notes and local plans out of Git.
+Use **Reconcile** before verifying external deposits. The reconciler CLI exits with code 3 when the starting ledger predates retained history or the RPC rejects an expired cursor. Restore the missing range from an RPC with sufficient history, then resume from the saved position.

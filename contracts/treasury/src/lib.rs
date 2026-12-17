@@ -13,6 +13,8 @@ enum Key {
     Admin,
     Token,
     Split,
+    Claimable(Address),
+    TotalUnclaimed,
 }
 
 #[contracterror]
@@ -30,6 +32,22 @@ pub struct Distributed {
     pub version: u32,
     pub total: i128,
     pub legs: Vec<(Address, i128)>,
+}
+
+#[contractevent(topics = ["unclaimed"], data_format = "single-value")]
+pub struct Unclaimed {
+    #[topic]
+    pub version: u32,
+    #[topic]
+    pub payee: Address,
+    pub amount: i128,
+}
+
+#[contractevent(topics = ["claimed"], data_format = "single-value")]
+pub struct Claimed {
+    #[topic]
+    pub payee: Address,
+    pub amount: i128,
 }
 
 fn touch(env: &Env) {
@@ -86,35 +104,85 @@ impl Treasury {
         touch(&env);
         let this = env.current_contract_address();
         let asset = token(&env);
-        let total = asset.balance(&this);
-        if total == 0 {
+        let store = env.storage().instance();
+        let reserved: i128 = store.get(&Key::TotalUnclaimed).unwrap_or(0);
+        let total = asset.balance(&this) - reserved;
+        if total <= 0 {
             return 0;
         }
         let (version, split): (u32, Vec<(Address, u32)>) =
             env.storage().instance().get(&Key::Split).unwrap();
         let mut legs = Vec::new(&env);
         let mut remaining = total;
-        for (payee, bps) in split.iter() {
+        let mut transferred = 0;
+        for (index, (payee, bps)) in split.iter().enumerate() {
             let bps = i128::from(bps);
-            let amount = if legs.len() + 1 == split.len() {
+            let amount = if index + 1 == split.len() as usize {
                 remaining
             } else {
                 // Floor the exact share without overflowing i128 on a large balance.
                 total / 10_000 * bps + total % 10_000 * bps / 10_000
             };
-            if amount > 0 {
-                asset.transfer(&this, &payee, &amount);
-            }
             remaining -= amount;
-            legs.push_back((payee, amount));
+            if amount == 0 {
+                continue;
+            }
+            if let Ok(Ok(())) = asset.try_transfer(&this, &payee, &amount) {
+                transferred += amount;
+                legs.push_back((payee, amount));
+            } else {
+                let key = Key::Claimable(payee.clone());
+                let owed: i128 = store.get(&key).unwrap_or(0);
+                store.set(&key, &(owed + amount));
+                Unclaimed {
+                    version,
+                    payee,
+                    amount,
+                }
+                .publish(&env);
+            }
+        }
+        let unclaimed = total - transferred;
+        if unclaimed > 0 {
+            store.set(&Key::TotalUnclaimed, &(reserved + unclaimed));
         }
         Distributed {
             version,
-            total,
+            total: transferred,
             legs,
         }
         .publish(&env);
-        total
+        transferred
+    }
+
+    pub fn claimable(env: Env, payee: Address) -> i128 {
+        touch(&env);
+        env.storage()
+            .instance()
+            .get(&Key::Claimable(payee))
+            .unwrap_or(0)
+    }
+
+    pub fn claim(env: Env, payee: Address) -> i128 {
+        touch(&env);
+        payee.require_auth();
+        let store = env.storage().instance();
+        let key = Key::Claimable(payee.clone());
+        let amount: i128 = store.get(&key).unwrap_or(0);
+        if amount == 0 {
+            panic_with_error!(&env, Error::BadAmount);
+        }
+        store.remove(&key);
+        let reserved: i128 = store.get(&Key::TotalUnclaimed).unwrap();
+        if reserved == amount {
+            store.remove(&Key::TotalUnclaimed);
+        } else {
+            store.set(&Key::TotalUnclaimed, &(reserved - amount));
+        }
+        // A failed claim reverts the storage changes, leaving the full amount available.
+        token(&env).transfer(&env.current_contract_address(), &payee, &amount);
+        Claimed { payee, amount }.publish(&env);
+        amount
     }
 
     pub fn set_split(env: Env, split: Vec<(Address, u32)>) {

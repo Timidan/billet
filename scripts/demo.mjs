@@ -1,3 +1,4 @@
+import { isMain } from '../server/main.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -11,6 +12,7 @@ import {
 } from '@stellar/stellar-sdk';
 import { importInvoices, openDb, resolve } from '../server/ar.mjs';
 import { address, balance, deposit, explorer, options, server, simulate, submit, syncThrough, url } from '../server/testnet.mjs';
+import { getEvents } from '../server/stellar.mjs';
 import { checkedWasm } from './check-wasm.mjs';
 import { receiptHash, snapshot } from './verify.mjs';
 
@@ -128,7 +130,14 @@ async function demo() {
     deposit(config, config.payer, to, amount, viaPay));
   const exact = [];
   for (const id of [1, 2, 3]) exact.push(await pay('Invoice ' + id, invoice(id).w_address, 100_0000000n));
-  const crashed = spawnSync(process.execPath, ['server/reconcile.mjs', '--crash-after-events'], {
+  // Wait for indexing without committing any events before the crash probe.
+  for (let attempt = 0; ; attempt++) {
+    const { events } = await getEvents(config, { start_ledger: config.startLedger });
+    if (events?.some(event => exact.some(tx => tx.txHash === event.txHash))) break;
+    if (attempt >= 29) throw new Error('RPC has not indexed the exact payments for the crash probe');
+    await wait(1000);
+  }
+  const crashed = spawnSync(process.execPath, ['--experimental-sqlite', 'server/reconcile.mjs', '--crash-after-events'], {
     env: { ...process.env, BILLET_DB: temp, RPC_URL: url, TREASURY: config.treasury,
       TOKEN: config.token, START_LEDGER: String(config.startLedger) }, encoding: 'utf8',
   });
@@ -158,12 +167,16 @@ async function demo() {
   resolve(db, untagged.event_id, 6, 'Confirmed by demo payer');
   assert.equal(db.prepare("SELECT count(*) n FROM payments WHERE status='RESOLVED'").get().n, 1);
 
+  config.storage.afterPayments = await storageKeys(config.treasury);
+  assert.equal(config.storage.afterPayments, 3);
   const total = await balance(config);
   assert.equal(total, 520_0000003n);
   const a = await balance(config, config.payeeA);
   const b = await balance(config, config.payeeB);
   const distributed = await send('Distribute', keys.merchant, treasury.call('distribute'));
   await syncThrough(db, config, distributed.txHash);
+  config.storage.afterDistribution = await storageKeys(config.treasury);
+  assert.equal(config.storage.afterDistribution, 3);
   const shareB = total / 5n;
   assert.equal(await balance(config, config.payeeB) - b, shareB);
   assert.equal(await balance(config, config.payeeA) - a, total - shareB);
@@ -197,4 +210,4 @@ async function demo() {
   console.log('Distributed', String(total), 'stroops · treasury balance 0 · receipts', file);
 }
 
-if (import.meta.main) await demo();
+if (isMain(import.meta.url)) await demo();

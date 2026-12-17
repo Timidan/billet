@@ -1,10 +1,11 @@
+import { isMain } from './main.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { Contract, Keypair } from '@stellar/stellar-sdk';
 import { importInvoices, openDb, resolve } from './ar.mjs';
 import { reconcile } from './reconcile.mjs';
-import { balance, deposit, explorer, options, receipts, submit, syncThrough } from './testnet.mjs';
+import { balance, deposit, explorer, options, receipts, server, simulate, submit, syncThrough } from './testnet.mjs';
 
 const files = new Map([
   ['/', ['text/html', new URL('../web/index.html', import.meta.url)]],
@@ -14,16 +15,31 @@ const files = new Map([
 ]);
 
 function testnet(db, config, path) {
+  const pending = new Map();
   return {
     balance: () => balance(config),
+    config: () => simulate(config.payer, config.treasury, 'config'),
+    latestLedger: async () => (await server.getHealth()).latestLedger,
     reconcile: () => reconcile(db, config),
     async send(to, amount) {
+      // A queued second click must not pay an invoice whose first credit is still indexing.
+      const prior = pending.get(to);
+      if (prior && !db.prepare('SELECT 1 FROM events WHERE tx_hash = ?').get(prior.txHash)) return prior;
+      pending.delete(to);
       const key = Keypair.fromSecret(readFileSync(path + '.payer', 'utf8'));
       if (key.publicKey() !== config.payer) throw new Error('Payer and receipts belong to different runs');
       const op = to ? deposit(config, config.payer, to, amount) : new Contract(config.treasury).call('distribute');
       const { txHash } = await submit(key, op);
-      await syncThrough(db, config, txHash);
-      return txHash;
+      const confirmed = { txHash, link: explorer(txHash) };
+      try {
+        await syncThrough(db, config, txHash);
+        return { ...confirmed, synced: true };
+      } catch (error) {
+        console.error('Post-confirmation reconciliation failed', txHash, error.message);
+        const delayed = { ...confirmed, synced: false, warning: 'Confirmed on-chain; click Reconcile to refresh the ledger.' };
+        if (to) pending.set(to, delayed);
+        return delayed;
+      }
     },
   };
 }
@@ -41,12 +57,17 @@ async function body(req) {
 }
 
 export function createApp(db, config, actions) {
+  const hosts = new Set(['127.0.0.1', 'localhost']);
+  if (process.env.PUBLIC_HOST) hosts.add(process.env.PUBLIC_HOST.toLowerCase().replace(/:\d+$/, ''));
   const limits = new Map();
   let queue = Promise.resolve();
 
   async function change(path, input) {
     if (path === '/api/invoices/import') {
-      return { imported: importInvoices(db, config.treasury, input.rows ?? input.csv ?? input, input.csv ? 'csv' : 'json') };
+      const { last } = db.prepare('SELECT COALESCE(MAX(ledger), 0) AS last FROM events').get();
+      const createdLedger = Math.max(await actions.latestLedger(), last + 1);
+      const format = input.csv ? 'csv' : 'json';
+      return { imported: importInvoices(db, config.treasury, input.rows ?? input.csv ?? input, format, createdLedger) };
     }
     if (path === '/api/resolve') {
       const invoice = db.prepare('SELECT id FROM invoices WHERE ref = ?').get(input.ref);
@@ -60,7 +81,7 @@ export function createApp(db, config, actions) {
     }
     if (path === '/api/demo/distribute') {
       if (await actions.balance() === 0n) throw new Error('No funds to distribute');
-      return { link: explorer(await actions.send()) };
+      return actions.send();
     }
     if (path === '/api/demo/pay') {
       const invoice = db.prepare('SELECT * FROM invoice_status WHERE id = ?').get(input.id);
@@ -70,20 +91,22 @@ export function createApp(db, config, actions) {
       const amount = new Map([['exact', due], ['underpay', due * 2n / 5n],
         ['overpay', due + (due + 4n) / 5n]]).get(input.mode ?? 'exact');
       if (!amount) throw new Error('Choose a valid payment amount');
-      return { link: explorer(await actions.send(invoice.w_address, amount)) };
+      return actions.send(invoice.w_address, amount);
     }
     throw new Error('Unknown action');
   }
 
   return createServer(async (req, res) => {
-    const path = new URL(req.url, 'http://localhost').pathname;
-    res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; connect-src 'self' https://soroban-testnet.stellar.org; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
     res.setHeader('Cache-Control', 'no-store');
     const json = (data, code = 200) => {
       res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(data));
     };
     try {
+      const host = req.headers.host?.toLowerCase().replace(/:\d+$/, '');
+      if (!hosts.has(host)) return json({ error: 'Invalid Host' }, 403);
+      const path = new URL(req.url, 'http://localhost').pathname;
       if (req.method === 'GET' && files.has(path)) {
         const [type, file] = files.get(path);
         const data = readFileSync(file);
@@ -94,8 +117,11 @@ export function createApp(db, config, actions) {
       if (!config) return json({ error: 'Run pnpm demo, then restart pnpm web to open your ledger.' }, 503);
       if (req.method === 'GET') {
         if (path === '/api/state') {
-          const { treasury, token, split, storage, symbol } = config;
-          return json({ treasury, token, split, storage, symbol, balance: String(await actions.balance()) });
+          const { treasury, token, storage, symbol, issuer, network, url } = config;
+          const [live, funds] = await Promise.all([actions.config().catch(() => null), actions.balance()]);
+          return json({ treasury, token, split: live?.[3] ?? config.split, version: live?.[2] ?? 1,
+            storage, symbol, assetIssuer: issuer ?? null, networkPassphrase: network,
+            rpcUrl: url, balance: String(funds) });
         }
         if (path === '/api/invoices') return json(db.prepare('SELECT * FROM invoice_status ORDER BY id').all());
         if (path === '/api/payments' || path === '/api/distributions') {
@@ -124,7 +150,7 @@ export function createApp(db, config, actions) {
   });
 }
 
-if (import.meta.main) {
+if (isMain(import.meta.url)) {
   const args = options();
   if (args.offline) throw new Error('Use pnpm verify --offline for local replay');
   const config = existsSync(args.file) && existsSync(args.db) ? receipts(args.file) : null;

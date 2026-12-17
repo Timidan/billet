@@ -9,7 +9,7 @@ export async function getEvents({ url, treasury, token }, { start_ledger, paging
     { type: 'contract', contractIds: [token], topics: [
       [transfer, '*', address, '*'], [transfer, address, '*', '*'],
     ] },
-    { type: 'contract', contractIds: [treasury], topics: [[symbol('distributed'), '*']] },
+    { type: 'contract', contractIds: [treasury], topics: [[symbol('distributed'), '*'], [symbol('claimed'), '*']] },
   ];
   async function rpc(method, params) {
     const response = await fetch(url, {
@@ -17,9 +17,17 @@ export async function getEvents({ url, treasury, token }, { start_ledger, paging
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
       signal: AbortSignal.timeout(30_000),
     });
-    if (!response.ok) throw new Error('RPC HTTP ' + response.status);
     const { result, error } = await response.json();
-    if (error) throw new Error(error.message);
+    if (error) {
+      const message = [error.message, JSON.stringify(error.data)].filter(Boolean).join(' ');
+      const stale = /expired|too old|retention|older than|before .*oldest|outside .*range|out of range/i;
+      const invalidStart = /start.?ledger must be (?:within|between|in|>=)/i;
+      if (paging_token && (stale.test(message) || invalidStart.test(message))) {
+        throw Object.assign(new Error('GAP: saved cursor outside RPC history. ' + message), { code: 'GAP' });
+      }
+      throw new Error(message);
+    }
+    if (!response.ok) throw new Error('RPC HTTP ' + response.status);
     return result;
   }
 
@@ -59,6 +67,12 @@ export function decodeEvent(event, { treasury, token }) {
       if (typeof amount === 'bigint' && typeof mux === 'bigint') return { from, amount, mux };
     }
     throw new Error('Invalid SAC transfer value for ' + event.id);
+  }
+  if (contractId === treasury && name === 'claimed' && topics.length === 2 &&
+      topics[1].type === 'scvAddress') {
+    const amount = decode(event.value);
+    if (amount.type !== 'scvI128') throw new Error('Invalid claim amount for ' + event.id);
+    return { payee: scValToNative(topics[1]), amount: scValToNative(amount) };
   }
   if (contractId === treasury && name === 'distributed' && topics.length === 2 &&
       topics[1].type === 'scvU32') {

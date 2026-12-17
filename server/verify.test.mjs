@@ -12,14 +12,15 @@ const treasury = StrKey.encodeContract(Buffer.alloc(32, 4));
 const token = StrKey.encodeContract(Buffer.alloc(32, 5));
 const payer = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 6));
 
-function fixture(t) {
+function fixture(t, mux) {
   const db = openDb(':memory:');
   t.after(() => db.close());
   importInvoices(db, treasury, [{ ref: 'FIRST', amount_due: '100' }]);
   const tx = new TransactionBuilder(new Account(payer, '1'), { fee: '100', networkPassphrase: Networks.TESTNET })
     .addOperation(deposit({ token, treasury }, payer, treasury, 10n)).setTimeout(0).build();
   const topics = [nativeToScVal('transfer', { type: 'symbol' }), address(payer), address(treasury), nativeToScVal('native')];
-  const data = nativeToScVal(10n, { type: 'i128' });
+  const data = mux === undefined ? nativeToScVal(10n, { type: 'i128' }) :
+    nativeToScVal({ amount: 10n, to_muxed_id: mux }, { type: { amount: ['symbol','i128'], to_muxed_id: ['symbol','u64'] } });
   const event = new xdr.ContractEvent({
     ext: xdr.ExtensionPoint.v0(), contractId: new xdr.ContractId(StrKey.decodeContract(token)),
     type: xdr.ContractEventType.contract, body: xdr.ContractEventBody.v0(new xdr.ContractEventV0({ topics, data })),
@@ -34,11 +35,18 @@ function fixture(t) {
 test('fresh replay applies saved assignments and rejects derived and raw XDR tampering', async t => {
   const { db, config, tx } = fixture(t);
   resolve(db, '123-0', 1, 'customer confirmed');
+  recordEvents(db, config, [{
+    type: 'contract', id: '124-0', ledger: 11, contractId: treasury, txHash: 'fixture-claim',
+    topic: [nativeToScVal('claimed', { type: 'symbol' }), address(payer)].map(v => v.toXdr('base64')),
+    value: nativeToScVal(4n, { type: 'i128' }).toXdr('base64'),
+  }]);
+  config.balance = '6';
   config.snapshot = snapshot(db);
   db.prepare('INSERT INTO demo_receipt VALUES (1, ?)').run(receiptHash(config));
   await assert.rejects(verify(db, { ...config, balance: '11' }, true), /Receipt and database mismatch/);
-  assert.equal((await verify(db, config, true)).inbound, 10n);
-  const row = db.prepare('SELECT * FROM events').get();
+  const { inbound, distributed, remaining } = await verify(db, config, true);
+  assert.deepEqual([inbound, distributed, remaining], [10n, 4n, 6n]);
+  const row = db.prepare("SELECT * FROM events WHERE event_id = '123-0'").get();
   checkTransaction(tx, [row]);
   assert.throws(() => checkTransaction(tx, [{ ...row, topic_xdr: '[]' }]), /changed contract XDR/);
   db.exec("UPDATE payments SET amount='11'");
@@ -47,19 +55,33 @@ test('fresh replay applies saved assignments and rejects derived and raw XDR tam
   await assert.rejects(verify(db, config, true), /snapshot mismatch/);
 });
 
+test('a later invoice cannot capture an earlier unmatched deposit during replay', async t => {
+  const { db, config } = fixture(t, 2n);
+  assert.equal(db.prepare('SELECT status FROM payments').get().status, 'UNMATCHED');
+  importInvoices(db, treasury, [{ ref: 'SECOND', amount_due: '10' }], 'json', 11);
+  assert.equal(db.prepare('SELECT id FROM invoices WHERE created_ledger = 11').get().id, 2);
+  config.snapshot = snapshot(db);
+  db.prepare('INSERT INTO demo_receipt VALUES (1, ?)').run(receiptHash(config));
+  await verify(db, config, true);
+  resolve(db, '123-0', 2, 'confirmed separately');
+  await verify(db, config, true);
+});
+
 test('ledger HTTP routes, assignment, serialized demo operations and IP limit', async t => {
   const { db, config } = fixture(t);
   const calls = [];
   let active = 0;
   const app = createApp(db, config, {
     balance: async () => 10n,
+    config: async () => [payer, token, 2, [[payer, 10000]]],
+    latestLedger: async () => 12,
     reconcile: async () => calls.push('reconcile'),
     async send(to, amount) {
       assert.equal(++active, 1);
       calls.push(amount ?? 'distribute');
       await wait(5);
       active--;
-      return 'local';
+      return { synced: true };
     },
   });
   await new Promise(done => app.listen(0, '127.0.0.1', done));
@@ -70,11 +92,14 @@ test('ledger HTTP routes, assignment, serialized demo operations and IP limit', 
   });
   const get = async path => (await api(path)).json();
   assert.match(await (await fetch(base)).text(), /Billet/);
-  assert.equal((await get('state')).balance, '10');
+  const state = await get('state');
+  assert.equal(state.balance, '10');
+  assert.equal(state.version, 2);
+  assert.deepEqual(state.split, [[payer, 10000]]);
   assert.deepEqual(await get('distributions'), []);
   assert.equal((await get('payments'))[0].status, 'UNMATCHED');
   assert.equal((await api('invoices/import', { csv: 'ref,amount_due\nSECOND,100' })).status, 200);
-  assert.equal((await get('invoices')).length, 2);
+  assert.equal((await get('invoices'))[1].created_ledger, 12);
   assert.equal((await api('resolve', { ref: 'FIRST', eventId: '123-0' })).status, 200);
   assert.equal((await get('payments'))[0].status, 'RESOLVED');
   await api('reconcile', {});

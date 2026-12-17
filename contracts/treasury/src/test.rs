@@ -109,3 +109,47 @@ fn rejects_unauthorized_calls_and_invalid_inputs() {
     }
     assert_eq!(treasury.config().2, 1);
 }
+
+#[test]
+fn deauthorized_payee_can_claim_after_split_rotation() {
+    let env = Env::new_with_config(EnvTestConfig {
+        capture_snapshot_at_drop: false,
+    });
+    env.mock_all_auths();
+    let a = Address::generate(&env);
+    let b = Address::generate(&env);
+    let sac = env.register_stellar_asset_contract_v2(a.clone());
+    sac.issuer()
+        .set_flag(soroban_sdk::testutils::IssuerFlags::RevocableFlag);
+    let asset = sac.address();
+    let admin = StellarAssetClient::new(&env, &asset);
+    let token = TokenClient::new(&env, &asset);
+    let split = vec![&env, (b.clone(), 2000u32), (a.clone(), 8000u32)];
+    let id = env.register(Treasury, (&a, &asset, &split));
+    let treasury = TreasuryClient::new(&env, &id);
+
+    admin.set_authorized(&b, &false);
+    admin.mint(&id, &101);
+    assert_eq!(treasury.distribute(), 81);
+    assert_eq!(token.balance(&a), 81);
+    assert_eq!(treasury.claimable(&b), 20);
+    assert_eq!(treasury.distribute(), 0);
+    admin.mint(&id, &100);
+    treasury.set_split(&vec![&env, (a.clone(), 10_000u32)]);
+    assert_eq!(treasury.config().2, 2);
+    assert_eq!(token.balance(&a), 161);
+    assert!(treasury.try_claim(&b).is_err());
+    assert_eq!(treasury.claimable(&b), 40);
+    admin.set_authorized(&b, &true);
+    assert_eq!(treasury.claim(&b), 40);
+    let topics: Vec<Val> = (Symbol::new(&env, "claimed"), b.clone()).into_val(&env);
+    assert_eq!(
+        env.events().all().filter_by_contract(&id),
+        vec![&env, (id.clone(), topics, 40i128.into_val(&env))]
+    );
+    assert_eq!(token.balance(&b), 40);
+    assert_eq!(token.balance(&id), 0);
+    assert_eq!(treasury.claimable(&b), 0);
+    assert!(treasury.try_claim(&b).is_err());
+    env.as_contract(&id, || assert_eq!(env.storage().instance().all().len(), 3));
+}
