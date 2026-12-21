@@ -1,0 +1,31 @@
+@font-face {
+  font-family:Schibsted; font-style:normal; font-weight:400 900; font-display:swap;
+  src:url(/schibsted.woff2) format("woff2");
+}
+@font-face {
+  font-family:Fragment; font-style:normal; font-weight:400; font-display:swap;
+  src:url(/fragment.woff2) format("woff2");
+}
+:root {
+  --paper:#f7f5ef;
+  --ink:#1c1b18;
+  --muted:#605f59;
+  --line:#d7d4ca;
+  --accent:#bc3919;
+  --ui:Schibsted,Arial,sans-serif;
+  --mono:Fragment,monospace;
+}
+.brand {
+  display:inline-flex; align-items:center; gap:.34em; text-decoration:none;
+  color:var(--ink); font:740 29px/1 var(--ui); letter-spacing:-.055em;
+}
+.brand::before {
+  content:""; display:block; width:1.05em; height:.91em; background:var(--accent);
+  clip-path:polygon(0 100%,24% 0,43% 0,19% 100%,28% 100%,52% 0,71% 0,47% 100%,56% 100%,80% 0,100% 0,76% 100%);
+}
+.asset {
+  display:inline-flex; align-items:center; gap:8px; vertical-align:middle;
+  white-space:nowrap; font:600 15px/1.2 var(--ui); letter-spacing:0;
+}
+.asset img { flex:none; width:32px; height:32px }
+.asset img[src="/stellar.svg"] { filter:brightness(0) }

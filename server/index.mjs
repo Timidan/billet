@@ -2,19 +2,46 @@ import { isMain } from './main.mjs';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { Contract, Keypair, scValToNative } from '@stellar/stellar-sdk';
+import { Contract, Keypair, Operation, scValToNative } from '@stellar/stellar-sdk';
 import { importInvoices, openDb, resolve } from './ar.mjs';
 import { reconcile } from './reconcile.mjs';
-import { balance, deposit, explorer, options, receipts, server, submit, submitPayment, syncThrough } from './testnet.mjs';
+import { statements, statementCsv } from './statements.mjs';
+import { readAgreements, replayAgreements } from './agreements.mjs';
+import { balance, deposit, explorer, options, pendingPayment, receipts, server, submit, submitPayment, syncThrough } from './testnet.mjs';
+import { bonusAddress, bonusInvoice, walletCheckout } from './wallet.mjs';
 
 const files = new Map([
-  ['/', ['text/html', new URL('../web/index.html', import.meta.url)]],
+  ['/', ['text/html', new URL('../web/home.html', import.meta.url)]],
+  ['/home.css', ['text/css', new URL('../web/home.css', import.meta.url)]],
+  ['/home.js', ['text/javascript', new URL('../web/home.js', import.meta.url)]],
+  ['/identity.css', ['text/css', new URL('../web/identity.css', import.meta.url)]],
+  ['/schibsted.woff2', ['font/woff2', new URL('../web/schibsted.woff2', import.meta.url)]],
+  ['/fragment.woff2', ['font/woff2', new URL('../web/fragment.woff2', import.meta.url)]],
+  ['/rail.js', ['text/javascript', new URL('../web/rail.js', import.meta.url)]],
+  ['/app', ['text/html', new URL('../web/index.html', import.meta.url)]],
   ['/style.css', ['text/css', new URL('../web/style.css', import.meta.url)]],
+  ['/stellar.svg', ['image/svg+xml', new URL('../web/stellar.svg', import.meta.url)]],
+  ['/usdc.svg', ['image/svg+xml', new URL('../web/usdc.svg', import.meta.url)]],
+  ['/issued.svg', ['image/svg+xml', new URL('../web/issued.svg', import.meta.url)]],
   ['/app.js', ['text/javascript', new URL('../web/app.js', import.meta.url)]],
+  ['/agreements.js', ['text/javascript', new URL('../web/agreements.js', import.meta.url)]],
+  ['/commission.js', ['text/javascript', new URL('../web/commission.js', import.meta.url)]],
+  ['/payouts', ['text/html', new URL('../web/payouts.html', import.meta.url)]],
+  ['/payouts.js', ['text/javascript', new URL('../web/payouts.js', import.meta.url)]],
+  ['/payouts.css', ['text/css', new URL('../web/payouts.css', import.meta.url)]],
+  ['/csv.js', ['text/javascript', createRequire(import.meta.url).resolve('csv-parse/browser/esm/sync')]],
+  ['/pay.js', ['text/javascript', new URL('../web/pay.js', import.meta.url)]],
+  ['/common.js', ['text/javascript', new URL('../web/common.js', import.meta.url)]],
   ['/qr.js', ['text/javascript', createRequire(import.meta.url).resolve('qrcode-generator')]],
+  ['/varial.js', ['text/javascript', createRequire(import.meta.url).resolve('@stellar/varial-sdk')]],
 ]);
 
 function testnet(db, config, path) {
+  function demoKey() {
+    const key = Keypair.fromSecret(readFileSync(path + '.payer', 'utf8'));
+    if (key.publicKey() !== config.payer) throw new Error('Payer and receipts belong to different runs');
+    return key;
+  }
   return {
     balance: () => balance(config),
     async config() {
@@ -29,9 +56,9 @@ function testnet(db, config, path) {
     },
     latestLedger: async () => (await server.getHealth()).latestLedger,
     reconcile: () => reconcile(db, config),
+    topUp: (destination, asset, amount) => submit(demoKey(), Operation.payment({ destination, asset, amount }), true),
     async send(to, amount) {
-      const key = Keypair.fromSecret(readFileSync(path + '.payer', 'utf8'));
-      if (key.publicKey() !== config.payer) throw new Error('Payer and receipts belong to different runs');
+      const key = demoKey();
       const op = to ? deposit(config, config.payer, to, amount) : new Contract(config.treasury).call('distribute');
       const { txHash } = await (to ? submitPayment(db, to, key, op) : submit(key, op));
       const confirmed = { txHash, link: explorer(txHash) };
@@ -59,10 +86,44 @@ async function body(req) {
 }
 
 export function createApp(db, config, actions) {
+  const readOnly = actions.readOnly === true;
   const hosts = new Set(['127.0.0.1', 'localhost']);
-  if (process.env.PUBLIC_HOST) hosts.add(process.env.PUBLIC_HOST.toLowerCase().replace(/:\d+$/, ''));
+  if (readOnly && process.env.PUBLIC_HOST) hosts.add(process.env.PUBLIC_HOST.toLowerCase().replace(/:\d+$/, ''));
   const limits = new Map();
   let queue = Promise.resolve();
+  function enqueue(job) {
+    const work = queue.then(job);
+    queue = work.catch(() => {});
+    return work;
+  }
+
+  // Several open invoice tabs can share one RPC pass. Never race the merchant's cursor.
+  let refresh;
+  async function payerInvoice(address, queued = false) {
+    const asset = {symbol:config.symbol, assetIssuer:config.issuer ?? null, networkPassphrase:config.network, readOnly};
+    if (config.bonus && address === bonusAddress(config.bonus)) {
+      const saved = db.prepare('SELECT receipt FROM bonus_receipts WHERE w_address = ?').get(address);
+      if (saved) return JSON.parse(saved.receipt);
+      const bill = await bonusInvoice(config.bonus, config.token);
+      if (bill.payments.length) {
+        db.prepare('INSERT OR IGNORE INTO bonus_receipts VALUES (?, ?)').run(address, JSON.stringify({ ...bill, ...asset }));
+        db.prepare('DELETE FROM pending_payments WHERE w_address = ?').run(address);
+      }
+      return { ...bill, ...asset, pending:await pendingPayment(db, address) };
+    }
+    const row = db.prepare('SELECT id FROM invoices WHERE w_address = ?').get(address);
+    if (!row) return null;
+    if (queued) await actions.reconcile();
+    else if (!readOnly) {
+      refresh ??= enqueue(actions.reconcile).finally(() => { refresh = null; });
+      await refresh;
+    }
+    const invoice = db.prepare('SELECT ref, w_address, amount_due, paid, status FROM invoice_status WHERE id = ?').get(row.id);
+    const payments = db.prepare(`SELECT e.tx_hash, e.ledger, p.amount, p.status FROM payments p JOIN events e USING(event_id)
+      WHERE p.invoice_id = ? ORDER BY e.event_id`).all(row.id);
+    return { ...invoice, payments, ...asset, pending:readOnly ? undefined : await pendingPayment(db, address) };
+  }
+  const checkout = walletCheckout(db, config, address => payerInvoice(address, true), actions.topUp);
 
   async function treasuryState() {
     const [{ split, version, totalUnclaimed }, funds] = await Promise.all([actions.config(), actions.balance()]);
@@ -72,6 +133,7 @@ export function createApp(db, config, actions) {
   }
 
   async function change(path, input) {
+    if (['/api/wallet/prepare', '/api/wallet/submit', '/api/wallet/setup'].includes(path)) return checkout(path, input);
     if (path === '/api/invoices/import') {
       const { last } = db.prepare('SELECT COALESCE(MAX(ledger), 0) AS last FROM events').get();
       // The latest known ledger is closed, even if its deposits have not been indexed locally.
@@ -114,6 +176,7 @@ export function createApp(db, config, actions) {
   return createServer(async (req, res) => {
     res.setHeader('Content-Security-Policy', "default-src 'self'; connect-src 'self' https://soroban-testnet.stellar.org; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
     res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
     const json = (data, code = 200) => {
       res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(data));
@@ -121,19 +184,46 @@ export function createApp(db, config, actions) {
     try {
       const host = req.headers.host?.toLowerCase().replace(/:\d+$/, '');
       if (!hosts.has(host)) return json({ error: 'Invalid Host' }, 403);
-      const path = new URL(req.url, 'http://localhost').pathname;
-      if (req.method === 'GET' && files.has(path)) {
-        const [type, file] = files.get(path);
+      const { pathname: path, searchParams } = new URL(req.url, 'http://localhost');
+      if (path === '/favicon.ico') { res.writeHead(204); return res.end(); }
+      if (req.method === 'GET' && /^\/pay\/W[A-Z2-7]+$/.test(path)) {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        return res.end(readFileSync(new URL('../web/pay.html', import.meta.url)));
+      }
+      const ledgerLink = path === '/' && ['invoices', 'unmatched', 'distributions'].includes(searchParams.get('view'));
+      const page = path === '/agreements' || ledgerLink ? '/app' : path;
+      if (req.method === 'GET' && files.has(page)) {
+        const [type, file] = files.get(page);
         const data = readFileSync(file);
-        res.writeHead(200, { 'Content-Type': type + '; charset=utf-8' });
+        res.writeHead(200, { 'Content-Type': type.startsWith('text/') ? type + '; charset=utf-8' : type });
         return res.end(data);
       }
       if (!path.startsWith('/api/')) return json({ error: 'Not found' }, 404);
+      if (req.method === 'GET' && path === '/api/agreements') {
+        const proof = readAgreements();
+        return json({ ...replayAgreements(proof), checkout:config?.bonus && bonusAddress(config.bonus) });
+      }
       if (!config) return json({ error: 'Run pnpm demo, then restart pnpm web to open your ledger.' }, 503);
       if (req.method === 'GET') {
+        if (path.startsWith('/api/pay/')) {
+          const invoice = await payerInvoice(path.slice('/api/pay/'.length));
+          return invoice ? json(invoice) : json({ error: 'Invoice not found' }, 404);
+        }
+        if (path === '/api/statements') return json(statements(db, config));
+        const csv = /^\/api\/statements\/(\d+-\d+)\.csv$/.exec(path);
+        if (csv) {
+          const batch = statements(db, config).find(b => b.event_id === csv[1]);
+          if (!batch) return json({ error: 'Statement not found' }, 404);
+          res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="billet-statement-' + batch.number + '.csv"' });
+          return res.end(statementCsv(batch, config));
+        }
         if (path === '/api/state') {
           const { treasury, token, storage, symbol, issuer, network, url } = config;
-          return json({ treasury, token, ...await treasuryState(), storage, symbol,
+          const setup = (config.transactions ?? [])
+            .filter(t => ['Deploy treasury', 'Deploy SAC', 'Rotate split'].includes(t.step))
+            .map(({ step, ledger, txHash }) => ({ step, ledger, txHash }));
+          return json({ treasury, token, ...await treasuryState(), storage, symbol, readOnly, setup,
             assetIssuer: issuer ?? null, networkPassphrase: network, rpcUrl: url });
         }
         if (path === '/api/invoices') return json(db.prepare('SELECT * FROM invoice_status ORDER BY id').all());
@@ -149,8 +239,9 @@ export function createApp(db, config, actions) {
         }
       }
       if (req.method !== 'POST') return json({ error: 'Not found' }, 404);
+      if (readOnly) return json({ error: 'Read-only Testnet replay' }, 403);
       const input = await body(req);
-      if (path.startsWith('/api/demo/')) {
+      if (path.startsWith('/api/demo/') || path.startsWith('/api/wallet/')) {
         const now = Date.now();
         const ip = req.socket.remoteAddress;
         for (const [key, times] of limits) if (times.at(-1) <= now - 60000) limits.delete(key);
@@ -158,9 +249,7 @@ export function createApp(db, config, actions) {
         if (recent.length >= 10) return json({ error: '10 demo requests per minute. Try again shortly.' }, 429);
         limits.set(ip, [...recent, now]);
       }
-      const work = queue.then(() => change(path, input));
-      queue = work.catch(() => {});
-      json(await work);
+      json(await enqueue(() => change(path, input)));
     } catch (err) {
       json({ error: err.message }, 400);
     }
@@ -172,10 +261,16 @@ if (isMain(import.meta.url)) {
   if (args.offline) throw new Error('Use pnpm verify --offline for local replay');
   const config = existsSync(args.file) && existsSync(args.db) ? receipts(args.file) : null;
   const db = config && openDb(args.db);
+  if (config && existsSync(args.db + '.bonus.json')) {
+    config.bonus = JSON.parse(readFileSync(args.db + '.bonus.json', 'utf8'));
+  }
   if (db && !db.prepare('SELECT 1 FROM cursor WHERE k = ?').get(config.treasury + ':' + config.token)) {
     throw new Error('Database and receipts belong to different runs');
   }
   const host = process.env.HOST || '127.0.0.1';
+  if (process.env.PUBLIC_HOST || !['127.0.0.1', 'localhost'].includes(host)) {
+    throw new Error('The writable demo requires loopback. Use pnpm preview with PUBLIC_HOST for read-only access.');
+  }
   const port = Number(process.env.PORT || 3000);
   const app = createApp(db, config, testnet(db, config, args.db));
   app.listen(port, host, () => {

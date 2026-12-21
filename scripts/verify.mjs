@@ -80,12 +80,16 @@ export async function verify(db, config, offline = false) {
   if (!offline) {
     for (const [hash, events] of groups) checkTransaction(await server.getTransaction(hash), events);
   }
-  const sum = sql => db.prepare(sql).all().reduce((n, row) => n + BigInt(row.amount), 0n);
-  const inbound = sum('SELECT amount FROM payments');
-  const distributed = sum('SELECT total AS amount FROM distributions UNION ALL SELECT amount FROM claims');
+  // Replay every row, but compare a saved closing balance only to its original snapshot.
+  const balanceEvents = offline ? config.snapshot.events.count : rows.length;
+  const sum = sql => db.prepare(`SELECT amount FROM (${sql}) WHERE event_id IN
+    (SELECT event_id FROM events ORDER BY rowid LIMIT ?)`).all(balanceEvents)
+    .reduce((n, row) => n + BigInt(row.amount), 0n);
+  const inbound = sum('SELECT event_id, amount FROM payments');
+  const distributed = sum('SELECT event_id, total AS amount FROM distributions UNION ALL SELECT event_id, amount FROM claims');
   const remaining = offline ? BigInt(config.balance) : await balance(config);
   assert.equal(remaining + distributed, inbound, 'Treasury conservation mismatch');
-  return { events: rows.length, transactions: groups.size, inbound, distributed, remaining };
+  return { events: rows.length, transactions: groups.size, balanceEvents, inbound, distributed, remaining };
 }
 
 if (isMain(import.meta.url)) {
@@ -96,10 +100,12 @@ if (isMain(import.meta.url)) {
     db.exec('BEGIN');
     const result = await verify(db, config, args.offline);
     console.log('Replay matched payments, distributions, claims and invoices for', result.events, 'events.');
-    console.log(args.offline ? 'Offline · using receipt balance · RPC checks skipped' :
+    console.log(args.offline ? 'Offline · RPC checks skipped · receipt totals through event ' + result.balanceEvents :
       'Matched contract XDR for ' + result.transactions + ' Testnet transactions.');
     console.log('Stroops received', result.inbound.toString(), 'distributed', result.distributed.toString(),
       'remaining', result.remaining.toString());
+    if (result.balanceEvents < result.events) console.log(result.events - result.balanceEvents,
+      'later events replayed locally only. Run without --offline to verify the current balance.');
     for (const row of db.prepare(`SELECT p.status, p.from_addr, p.amount, p.mux_id, i.ref, e.tx_hash
       FROM payments p JOIN events e USING(event_id) LEFT JOIN invoices i ON i.id = p.invoice_id
       ORDER BY p.event_id`).all()) {

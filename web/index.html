@@ -4,8 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Billet · Receivables</title>
+  <link rel="stylesheet" href="/identity.css">
   <link rel="stylesheet" href="/style.css">
   <script defer src="/qr.js"></script>
+  <script defer src="/varial.js"></script>
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -17,24 +19,47 @@
   <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
 </svg>
 <header><div class="wrap bar">
-  <a class="brand" href="/" aria-label="Billet home"><svg width="29" height="32" viewBox="0 0 29 32" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M1 1h17a8 8 0 0 1 5 14 8.5 8.5 0 0 1-4 16H1v-6a4 4 0 0 0 0-8v-2a4 4 0 0 0 0-8zm9 6v6h7a3 3 0 0 0 0-6zm0 12v6h8a3 3 0 0 0 0-6z"/></svg>Billet</a>
-  <nav><button data-view="invoices" aria-current="page">Invoices</button><button data-view="unmatched">Unmatched <span id="count"></span></button><button data-view="distributions">Distributions</button></nav>
-  <span class="network">Stellar Testnet</span>
+  <a class="brand" href="/" aria-label="Billet home">Billet</a>
+  <nav aria-label="Main">
+    <a href="/payouts">Payouts</a>
+    <a href="/agreements">Agreements</a>
+    <button data-view="invoices" aria-current="page">Invoices</button>
+    <button data-view="unmatched">Unmatched <span id="count"></span></button>
+    <button data-view="distributions">Distributions</button>
+    <button data-view="activity">Activity</button>
+  </nav>
+  <div class="network"></div>
 </div></header>
 <main class="wrap">
+  <section id="agreements" aria-labelledby="agreement-title" hidden></section>
   <section id="treasury" hidden>
     <div class="overview">
-      <div><p>Treasury balance</p><div class="amount"><strong id="balance"></strong> <span id="currency"></span></div><p id="reserve" hidden></p></div>
-      <button id="more" class="quiet" aria-expanded="false">Details</button>
-      <div class="split"><p>Next distribution · <span id="version"></span></p><div id="legs"></div></div>
-      <div class="actions"><button data-post="reconcile"><svg class="icon"><use href="#refresh"/></svg>Reconcile</button><button data-post="demo/distribute" class="primary" id="distribute" aria-describedby="terms">Distribute</button></div>
-      <p id="terms" hidden>On-chain, anyone can distribute the available balance at these fixed shares. It includes partial, unmatched and excess payments. Assigning a deposit later won't undo a payout.</p>
+      <div class="collection">
+        <div class="collection-label"><p>Payments received</p><button id="more" class="quiet" aria-controls="meta" aria-expanded="false">Details</button></div>
+        <div class="amount"><strong id="balance"></strong> <span id="currency"></span></div>
+        <meter id="portion" min="0" max="10000" value="0" aria-label="Share of receipts distributed"></meter>
+        <dl id="totals"><div><dt>Distributed</dt><dd id="paidOut"></dd></div><div><dt>Held in treasury</dt><dd id="held"></dd></div></dl>
+      </div>
+      <div class="split"><p>Next distribution · <span id="version"></span></p><div id="legs"></div><p id="reserve" hidden></p></div>
+      <div class="operations">
+        <dl id="meta">
+          <dt>Treasury</dt><dd id="contract"></dd>
+          <dt>Asset contract</dt><dd id="token"></dd>
+          <dt>Issuer</dt><dd id="issuer"></dd>
+          <dt>Deposits</dt><dd id="deposits"></dd>
+        </dl>
+        <div class="actions"><button data-post="reconcile"><svg class="icon"><use href="#refresh"/></svg>Reconcile</button><button data-post="demo/distribute" class="primary" id="distribute" aria-describedby="terms">Distribute</button></div>
+        <div id="review" hidden>
+          <button id="compare">Compare deposits</button>
+          <button id="latest">Latest statement</button>
+        </div>
+      </div>
+      <p id="terms" hidden><strong>Anyone can trigger a payout on Stellar.</strong> The fixed shares apply to the full available balance, including partial, unmatched and excess payments. Assigning a deposit later won't undo a payout.</p>
     </div>
-    <div class="meta"><span>Treasury <span id="contract"></span></span><span>Token SAC <span id="token"></span></span><span id="totals"></span></div>
   </section>
   <div id="notice" role="status" aria-live="polite">Opening ledger…</div>
   <section id="ledger" hidden>
-    <div class="toolbar"><h1 id="title">Invoices</h1>
+    <div class="toolbar"><div class="heading"><h1 id="title">Invoices</h1><span id="results"></span></div>
       <div id="tools">
         <label class="search"><svg class="icon"><use href="#search"/></svg><input id="query" aria-label="Search ledger" type="search" placeholder="Find invoice or customer"></label>
         <select id="filter" aria-label="Filter by status"><option value="">All statuses</option><option>Open</option><option>Partial</option><option>Paid</option><option>Overpaid</option></select>
@@ -42,11 +67,22 @@
         <button id="export">Export CSV</button>
       </div>
       <select id="audit" aria-label="Show payments" hidden><option value="UNMATCHED">Needs assignment</option><option value="RESOLVED">Resolved</option></select>
+      <div id="wallet" hidden>
+        <label hidden><input id="mine" type="checkbox"> My transfers only</label>
+        <span id="account"></span>
+        <button id="connect" aria-describedby="wallet-note">Connect wallet</button>
+      </div>
     </div>
+    <p id="wallet-note" role="status" hidden>Connect Varial (Freighter) to find your transfers by public address. No signing or payments.</p>
     <div id="content"></div>
     <footer><span id="range"></span><div><button id="previous">Previous</button><button id="next">Next</button></div></footer>
   </section>
 </main>
+<dialog id="report" aria-labelledby="report-title">
+  <header><h2 id="report-title"></h2><form method="dialog"><button>Close</button></form></header>
+  <div class="body"></div>
+  <footer></footer>
+</dialog>
 <dialog id="address"><form method="dialog"><button aria-label="Close">×</button></form><h2></h2><div id="code"></div><code></code><p id="due"></p><button id="copyFull">Copy W address</button></dialog>
 <dialog id="detail"><form method="dialog"><button aria-label="Close">×</button></form><div id="sheet"></div></dialog>
 </body>

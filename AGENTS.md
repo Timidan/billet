@@ -1,5 +1,11 @@
 # Billet runbook
 
+## Token display
+
+Show the token logo and ticker together by the main amount in simulators, invoices and settlements. In a single-asset table, show them once in the header. Keep the ticker accessible if space calls for an icon alone. For payments match the network, code and issuer before choosing a logo. Show demo-issued assets with the test label and generic coin mark. Keep the issuer visible to payers.
+
+The simulator uses the [official USDC artwork](https://www.circle.com/pressroom). Check [Circle’s Stellar Testnet issuer](https://developers.circle.com/stablecoins/usdc-contract-addresses) before updating the payment display.
+
 Run commands from the repository root with Node.js 22.12+ or Node 24 LTS and pnpm. Use pnpm 10 on Node 22.12. The repository includes the treasury WASM and its SHA-256 file.
 
 ## Local checks
@@ -7,7 +13,7 @@ Run commands from the repository root with Node.js 22.12+ or Node 24 LTS and pnp
 ```sh
 pnpm install --frozen-lockfile
 pnpm test
-cargo test -p treasury
+cargo test --locked --workspace
 ```
 
 The Node tests use temporary SQLite databases, local XDR fixtures and loopback HTTP. The Rust tests use the Soroban test environment. Neither suite submits transactions. With dependencies cached, use `pnpm install --offline --frozen-lockfile` and `cargo test --locked --offline -p treasury`.
@@ -20,10 +26,12 @@ Use Rust 1.97.1, the committed Cargo.lock and Stellar CLI 30.0.1.
 export PATH="$HOME/.local/bin:$PATH"
 rustup target add wasm32v1-none
 pnpm build:contract
+pnpm build:agreements
 (cd contracts/treasury/prebuilt && sha256sum -c treasury.wasm.sha256)
+(cd contracts/retro/prebuilt && sha256sum -c retro.wasm.sha256)
 ```
 
-The build compares the optimized output at `target/wasm32v1-none/release/treasury.wasm` against the prebuilt bytes and checksum. Investigate a mismatch before replacing either file.
+The builds compare both contracts in `target/wasm32v1-none/release/` against their prebuilt bytes and checksums. Investigate any mismatch before replacing files.
 
 ## Testnet demonstration
 
@@ -48,7 +56,7 @@ pnpm verify
 pnpm verify --offline
 ```
 
-Live verification needs the Testnet RPC and retained transaction data. Use the fresh run’s hashes for verification. If the RPC has aged out an older example, run a new demo with separate paths as shown below. The offline command checks the receipt snapshot, reconstructed rows and saved closing balance. A mismatch exits nonzero.
+Live verification needs the Testnet RPC and retained transaction data. Use the fresh run’s hashes for verification. If the RPC has aged out an older example, run a new demo with separate paths as shown below. Offline verification replays all local rows and checks the saved closing balance through the last event in the receipt. Run without `--offline` to verify later deposits and the current balance against Testnet. A mismatch exits nonzero.
 
 ```sh
 pnpm demo --db data/run.sqlite --file data/receipts.json

@@ -1,16 +1,108 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
-import { Account, Networks, StrKey, TransactionBuilder, nativeToScVal, xdr } from '@stellar/stellar-sdk';
+import { Account, Asset, Keypair, Networks, StrKey, TransactionBuilder, nativeToScVal, xdr } from '@stellar/stellar-sdk';
 import { importInvoices, openDb, resolve } from './ar.mjs';
 import { createApp } from './index.mjs';
 import { recordEvents } from './reconcile.mjs';
-import { address, deposit } from './testnet.mjs';
+import { address, deposit, server } from './testnet.mjs';
+import { walletCheckout } from './wallet.mjs';
 import { checkTransaction, receiptHash, snapshot, verify } from '../scripts/verify.mjs';
+import { replay } from '../scripts/preview.mjs';
+import { statements } from './statements.mjs';
+import { assetLabel } from '../web/common.js';
+import { partnerStatement } from '../web/commission.js';
+
+test('the qualifying sale raises earlier commissions and a full refund reverses the increase', () => {
+  const terms = {target:1000n, base:1000n, bonus:2000n, paid:99n};
+  const sales = [990n, 10n].map(amount => ({amount, status:'approved'}));
+  const hit = partnerStatement(sales, terms);
+  assert.equal(hit.increase, 99n);
+  assert.equal(hit.due, 101n);
+  assert.equal(hit.rows[1].commission, 101n);
+  sales[1].status = 'refunded';
+  const corrected = partnerStatement(sales, {...terms, paid:200n});
+  assert.equal(corrected.due, -101n);
+  assert.equal(corrected.reserve, 91n);
+});
+
+test('a matching ticker alone cannot identify Circle USDC on Stellar Testnet', () => {
+  const asset = { symbol:'USDC', networkPassphrase:Networks.TESTNET };
+  const issuer = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+  assert.match(assetLabel({ ...asset, assetIssuer:issuer }), /usdc\.svg/);
+  assert.doesNotMatch(assetLabel({ ...asset, assetIssuer:payer }), /usdc\.svg/);
+});
+
+test('a claim settles its original allocation without counting the payout twice', async t => {
+  const { db, receipt } = await replay();
+  t.after(() => db.close());
+  const [batch] = statements(db, receipt);
+  assert.equal(batch.balanced, true);
+  assert.deepEqual([batch.received, batch.paid, batch.reserved, batch.claimed, batch.outstanding],
+    ['5200000003', '4160000003', '1040000000', '1040000000', '0']);
+  assert.equal(batch.payouts.find(p => p.payee === receipt.payeeB).claim_hash,
+    receipt.transactions.find(tx => tx.step === 'Claim former share').txHash);
+  assert.deepEqual(batch.payments.slice(-2).map(p => p.status), ['RESOLVED', 'UNMATCHED']);
+});
 
 const treasury = StrKey.encodeContract(Buffer.alloc(32, 4));
 const token = StrKey.encodeContract(Buffer.alloc(32, 5));
 const payer = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 6));
+
+test('only the reviewed invoice signed by its payer is broadcast', async t => {
+  const db = openDb(':memory:');
+  t.after(() => db.close());
+  importInvoices(db, treasury, [{ref:'WALLET', amount_due:'100'}]);
+  const bill = db.prepare('SELECT * FROM invoice_status').get();
+  const key = Keypair.random(), network = Networks.TESTNET;
+  const intent = { destination:bill.w_address, payer:key.publicKey(), expectedPaid:bill.paid };
+  const checkout = walletCheckout(db, {network, token, treasury}, () => bill);
+  t.mock.method(server, 'getAccount', async id => new Account(id, '1'));
+  t.mock.method(server, 'prepareTransaction', async tx => tx);
+  const sent = t.mock.method(server, 'sendTransaction', async tx => ({
+    status:'SUCCESS', txHash:Buffer.from(tx.hash()).toString('hex'),
+  }));
+  const offer = await checkout('/api/wallet/prepare', intent);
+  const submit = signer => {
+    const tx = TransactionBuilder.fromXDR(offer.xdr, network);
+    tx.sign(signer);
+    return checkout('/api/wallet/submit', {...intent, signedXdr:tx.toXDR()});
+  };
+  await assert.rejects(submit(Keypair.random()), /signature/);
+  assert.equal(sent.mock.callCount(), 0);
+  assert.deepEqual(await submit(key), {hash:offer.hash});
+  assert.equal(sent.mock.callCount(), 1);
+});
+
+test('a wallet without a trustline signs only the demo asset setup and leaves the invoice unpaid', async t => {
+  const db = openDb(':memory:');
+  t.after(() => db.close());
+  importInvoices(db, treasury, [{ref:'SETUP', amount_due:'100'}]);
+  const bill = db.prepare('SELECT * FROM invoice_status').get();
+  const key = Keypair.random(), network = Networks.TESTNET;
+  const asset = new Asset('USDC', payer);
+  const config = {network, treasury, issuer:asset.issuer, symbol:asset.code, token:asset.contractId(network),
+    transactions:[{step:'Issue USDC'}]};
+  const intent = {destination:bill.w_address, payer:key.publicKey(), expectedPaid:bill.paid, wallet:true};
+  const checkout = walletCheckout(db, config, () => bill, assert.fail);
+  t.mock.method(server, 'getLedgerEntries', async () => ({entries:[{val:{type:'account'}}]}));
+  t.mock.method(server, 'getAccount', async id => new Account(id, '1'));
+  t.mock.method(server, 'prepareTransaction', assert.fail);
+  const sent = t.mock.method(server, 'sendTransaction', async tx => ({
+    status:'SUCCESS', txHash:Buffer.from(tx.hash()).toString('hex'),
+  }));
+  const offer = await checkout('/api/wallet/prepare', intent);
+  assert.equal(offer.setup, 'trust');
+  assert.ok(offer.expiry > Date.now() / 1000 + 120);
+  const tx = TransactionBuilder.fromXDR(offer.xdr, network);
+  assert.deepEqual(tx.operations.map(op => [op.type, op.line.code, op.line.issuer]),
+    [['changeTrust', config.symbol, config.issuer]]);
+  tx.sign(key);
+  const result = await checkout('/api/wallet/submit', {...intent, signedXdr:tx.toXDR()});
+  assert.equal(result.hash, offer.hash);
+  assert.equal(sent.mock.callCount(), 1);
+  assert.equal(db.prepare('SELECT 1 FROM pending_payments').get(), undefined);
+});
 
 function fixture(t, mux) {
   const db = openDb(':memory:');
@@ -34,7 +126,7 @@ function fixture(t, mux) {
 }
 
 test('fresh replay applies saved assignments and rejects derived and raw XDR tampering', async t => {
-  const { db, config, tx } = fixture(t);
+  const { db, config, tx, transfer } = fixture(t);
   resolve(db, '123-0', 1, 'customer confirmed');
   recordEvents(db, config, [{
     type: 'contract', id: '124-0', ledger: 11, contractId: treasury, txHash: 'fixture-claim',
@@ -50,6 +142,9 @@ test('fresh replay applies saved assignments and rejects derived and raw XDR tam
   const row = db.prepare("SELECT * FROM events WHERE event_id = '123-0'").get();
   checkTransaction(tx, [row]);
   assert.throws(() => checkTransaction(tx, [{ ...row, topic_xdr: '[]' }]), /changed contract XDR/);
+  recordEvents(db, config, [{ ...transfer, id: '125-0', ledger: 12, txHash: 'later-deposit' }]);
+  const later = await verify(db, config, true);
+  assert.deepEqual([later.events, later.balanceEvents, later.remaining], [3, 2, 6n]);
   db.exec("UPDATE payments SET amount='11'");
   await assert.rejects(verify(db, config, true), /payments replay mismatch/);
   db.exec("UPDATE payments SET amount='10'; UPDATE events SET value_xdr='AAAA'");

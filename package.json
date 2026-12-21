@@ -5,13 +5,19 @@
   "engines": { "node": ">=22.12.0" },
   "dependencies": {
     "@stellar/stellar-sdk": "17.4.0",
+    "@stellar/varial-sdk": "7.0.0",
     "csv-parse": "6.1.0",
     "qrcode-generator": "1.4.4"
   },
   "scripts": {
     "test": "node --experimental-sqlite --test server/*.test.mjs",
     "build:contract": "stellar contract build --package treasury && node scripts/check-wasm.mjs",
+    "build:agreements": "stellar contract build --package retro && node scripts/check-wasm.mjs retro",
+    "demo:agreements": "node --experimental-sqlite scripts/agreements.mjs",
+    "demo:invoice": "node --experimental-sqlite scripts/bonus-invoice.mjs",
+    "verify:agreements": "node --experimental-sqlite server/agreements.mjs",
     "demo": "node --experimental-sqlite scripts/demo.mjs",
+    "preview": "node --experimental-sqlite scripts/preview.mjs",
     "verify": "node --experimental-sqlite scripts/verify.mjs",
     "dev": "node --experimental-sqlite server/index.mjs",
     "web": "node --experimental-sqlite server/index.mjs"

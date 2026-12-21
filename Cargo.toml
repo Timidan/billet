@@ -1,5 +1,5 @@
 [workspace]
-members = ["contracts/treasury"]
+members = ["contracts/treasury", "contracts/retro"]
 resolver = "2"
 
 [profile.release]

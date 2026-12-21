@@ -89,7 +89,7 @@ fn rejects_unauthorized_calls_and_invalid_inputs() {
         bad(Error::BadDestination)
     );
     assert_eq!(
-        treasury.try_pay(&other, &MuxedAddress::new(&other, 1), &1),
+        treasury.try_pay(&other, MuxedAddress::new(&other, 1), &1),
         bad(Error::BadDestination)
     );
     let mut too_many = Vec::new(&env);

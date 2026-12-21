@@ -35,7 +35,13 @@ CREATE TABLE IF NOT EXISTS payments (
 );
 CREATE INDEX IF NOT EXISTS payments_invoice ON payments(invoice_id);
 
--- Persist the transaction identity before broadcasting a demo payment.
+-- Retain approved bonus receipts after the RPC's ledger history expires.
+CREATE TABLE IF NOT EXISTS bonus_receipts (
+  w_address TEXT PRIMARY KEY NOT NULL,
+  receipt TEXT NOT NULL
+);
+
+-- Persist the transaction identity before broadcasting a payment.
 CREATE TABLE IF NOT EXISTS pending_payments (
   w_address TEXT PRIMARY KEY NOT NULL,
   tx_hash TEXT UNIQUE NOT NULL,

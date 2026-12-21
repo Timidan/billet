@@ -35,7 +35,7 @@ async function storageKeys(treasury) {
   return entries[0].val.contractData.val.instance.storage.length;
 }
 
-async function fund(id) {
+export async function fund(id) {
   const response = await retryTransient(async attempt => {
     // A lost response can leave a funded account without a receipt. Never invent a hash.
     if (attempt && await server.getAccount(id).catch(() => null)) return null;
@@ -64,6 +64,14 @@ function checkClosed(path) {
     prior.close();
   }
   assert.ok(!existsSync(path + '-wal'), 'Close pnpm web before starting a new run');
+}
+
+export function demoInvoices(db, treasury) {
+  const customers = ['Harbor Tools', 'Kora Textiles', 'Maple Freight', 'Onyx Foods', 'Cedar Print', 'Field Supply'];
+  return importInvoices(db, treasury, Array.from({ length: 1000 }, (_, i) => ({
+    ref: 'INV-' + String(i + 1).padStart(4, '0'), customer: customers[i % customers.length],
+    amount_due: '1000000000',
+  })));
 }
 
 async function demo() {
@@ -132,11 +140,7 @@ async function demo() {
   config.split = split;
   const before = await storageKeys(config.treasury);
   const db = openDb(temp);
-  const customers = ['Harbor Tools', 'Kora Textiles', 'Maple Freight', 'Onyx Foods', 'Cedar Print', 'Field Supply'];
-  const count = importInvoices(db, config.treasury, Array.from({ length: 1000 }, (_, i) => ({
-    ref: 'INV-' + String(i + 1).padStart(4, '0'), customer: customers[i % customers.length],
-    amount_due: '1000000000',
-  })));
+  const count = demoInvoices(db, config.treasury);
   const after = await storageKeys(config.treasury);
   assert.deepEqual([count, before, after], [1000, 3, 3]);
   config.storage = { count, before, after };
@@ -238,7 +242,7 @@ async function demo() {
   const stamp = Date.now();
   const payerFile = path + '.payer';
   checkClosed(path);
-  for (const dest of [path, file, payerFile]) {
+  for (const dest of [path, file, payerFile, path + '.bonus.json']) {
     const suffix = dest === payerFile ? '.payer' : '.bak';
     if (existsSync(dest)) renameSync(dest, dest + '.' + stamp + suffix);
   }

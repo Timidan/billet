@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 
-const prebuilt = 'contracts/treasury/prebuilt/treasury.wasm';
-const built = 'target/wasm32v1-none/release/treasury.wasm';
+const name = isMain(import.meta.url) && process.argv[2] === 'retro' ? 'retro' : 'treasury';
+const prebuilt = `contracts/${name}/prebuilt/${name}.wasm`;
+const built = `target/wasm32v1-none/release/${name}.wasm`;
 
 export function checkedWasm(file = existsSync(prebuilt) ? prebuilt : built) {
   const wasm = readFileSync(file);
