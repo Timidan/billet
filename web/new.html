@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f7f5ef">
+  <meta name="description" content="Set your partner’s rates, target and deadline, then put the agreement on Stellar Testnet.">
+  <title>New agreement · Billet</title>
+  <link rel="preload" href="schibsted.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="identity.css">
+  <link rel="stylesheet" href="site.css">
+  <script defer src="stellar-sdk.js"></script>
+  <script defer src="varial.js"></script>
+  <script type="module" src="new.js"></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="./" aria-label="Billet home">Billet</a>
+  <nav aria-label="Main">
+    <a href="./#how">How it works</a>
+    <a href="agreements.html">Agreements</a>
+    <a href="new.html" aria-current="page">New agreement</a>
+  </nav>
+  <span class="net"><img src="stellar.svg" alt="" width="22" height="22">Stellar Testnet</span>
+</header>
+<main class="wrap page">
+  <h1>New agreement</h1>
+  <form id="form" class="split" novalidate>
+    <div class="terms">
+      <label class="line">On every sale, your partner earns <span class="field"><input name="base" inputmode="decimal" autocomplete="off" required>%</span></label>
+      <div id="targets"></div>
+      <p class="row"><button type="button" class="link" id="add">Add another target</button></p>
+      <label class="line">Deadline <input type="datetime-local" name="deadline" required></label>
+      <p class="row"><button type="button" class="link" data-days="30">In 30 days</button><button type="button" class="link" data-days="0.0035">In 5 minutes, to see it missed</button></p>
+      <p class="note"><button type="button" class="link" id="pixomi">Use Pixomi AI’s published rates</button> from <a href="https://pixomi.ai/affiliate-program/" target="_blank" rel="noopener">their affiliate page</a>. Just an example. Pixomi AI has no part in Billet.</p>
+      <p id="problem" class="problem" role="alert"></p>
+    </div>
+    <div class="live">
+      <div id="picture"></div>
+      <p id="story" role="status"></p>
+    </div>
+  </form>
+  <section id="sign" class="ways">
+    <div>
+      <h2>Try it without a wallet</h2>
+      <p>Billet makes temporary Testnet wallets in this browser for you, your partner and a customer, and gives them test USDC.</p>
+      <button class="button primary" id="trial">Create a test agreement</button>
+    </div>
+    <div>
+      <h2>Use your own wallet</h2>
+      <p>For Varial (formerly Freighter) on Testnet. Sales are paid in Circle’s test USDC.</p>
+      <label>Partner’s Stellar address<input id="partner" autocomplete="off" spellcheck="false" placeholder="G…" maxlength="56"></label>
+      <button class="button" id="own">Connect and create</button>
+    </div>
+  </section>
+  <section id="progress" hidden aria-live="polite">
+    <h2>Creating your agreement</h2>
+    <ol class="steps"></ol>
+  </section>
+  <p id="message" class="problem" role="alert"></p>
+</main>
+<footer class="foot">
+  <a class="brand" href="./" aria-label="Billet home">Billet</a>
+  <a href="payouts.html">Check a past month</a>
+  <a href="splits.html">Fixed splits</a>
+  <p>Billet runs on Stellar Testnet with test money only. It is independent software, not affiliated with or endorsed by the Stellar Development Foundation. “Stellar” is a trademark of the Stellar Development Foundation. All rights reserved.</p>
+</footer>
+</body>
+</html>

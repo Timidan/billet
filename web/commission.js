@@ -1,29 +1,44 @@
-// All inputs are integer stroops. Keep enough in the treasury to reach the
-// target without clawing back a payment, even if the next sale hits it exactly.
-// Custom rates are for offline reviews. The Soroban agreement uses the defaults.
-export function allocation(volume, target, expired = false, baseBps = 1000n, bonusBps = 2000n) {
-  const reached = volume >= target;
-  const partner = volume * (reached ? bonusBps : baseBps) / 10000n;
-  const ceiling = target - target * bonusBps / 10000n;
-  const publisher = !expired && !reached && volume - partner > ceiling ? ceiling : volume - partner;
-  return { publisher, partner, reserve: volume - publisher - partner };
+// The contract's money rule in integer units. A level is { min, bps }: from
+// `min` in net sales, every sale earns `bps`. Totals use the contract's names.
+export const none = { sales:0n, seller_total:0n, partner_total:0n, held:0n };
+export const levelAt = (levels, sales) => levels.findLast(l => sales >= l.min) ?? levels[0];
+export const nextLevel = (levels, sales) => levels.find(l => l.min > sales);
+const commission = (volume, bps) => volume * BigInt(bps) / 10000n;
+const most = (a, b) => a > b ? a : b;
+const withHeld = s => ({ ...s, held:s.sales - s.seller_total - s.partner_total });
+
+// The partner's total never falls. The seller stops at the most they could keep
+// if the next sale landed exactly on any target still ahead.
+export function sell(levels, before, amount) {
+  const sales = before.sales + amount;
+  const partner_total = most(before.partner_total, commission(sales, levelAt(levels, sales).bps));
+  let seller_total = sales - partner_total;
+  for (const { min, bps } of levels.filter(l => l.min > sales)) {
+    const most_kept = min - most(before.partner_total, commission(min, bps));
+    if (most_kept < seller_total) seller_total = most_kept;
+  }
+  return withHeld({ sales, seller_total, partner_total });
 }
 
-// Round the cumulative entitlement, just as the contract does. The sale that
-// crosses the target includes the increase on earlier sales in this period.
+// The buyer is paid back from the seller's own wallet. Commission already paid stays paid.
+export const refund = (before, amount) => withHeld({ ...before,
+  sales:before.sales - amount, seller_total:before.seller_total - amount });
+
+export const close = before => ({ ...before, seller_total:before.seller_total + before.held, held:0n });
+
+// Round the cumulative total, just as the contract does. The sale that crosses
+// the target includes the increase on earlier sales in this period.
 export function partnerStatement(sales, { target, base, bonus, paid }) {
-  let volume = 0n, earned = 0n, excluded = 0n, increase = 0n, reserve = 0n;
+  const levels = [{ min:0n, bps:base }, { min:target, bps:bonus }];
+  let total = none, excluded = 0n, increase = 0n;
   const rows = sales.map(sale => {
-    const previous = earned;
+    const before = total;
     if (sale.status === 'approved') {
-      if (volume < target && volume + sale.amount >= target) increase = volume * bonus / 10000n - earned;
-      volume += sale.amount;
-      const split = allocation(volume, target, false, base, bonus);
-      earned = split.partner;
-      reserve = split.reserve;
+      total = sell(levels, before, sale.amount);
+      if (before.sales < target && total.sales >= target) increase = commission(before.sales, bonus) - before.partner_total;
     } else excluded += sale.amount;
-    return { ...sale, volume, commission: earned - previous };
+    return { ...sale, volume:total.sales, commission:total.partner_total - before.partner_total };
   });
-  const rate = volume >= target ? bonus : base;
-  return { rows, volume, excluded, earned, rate, increase, reserve, due: earned - paid };
+  return { rows, volume:total.sales, excluded, earned:total.partner_total, rate:levelAt(levels, total.sales).bps,
+    increase, reserve:total.held, due:total.partner_total - paid };
 }

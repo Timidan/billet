@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Billet · Invoice</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="identity.css">
+  <link rel="stylesheet" href="splits.css">
+  <script defer src="qr.js"></script>
+  <script defer src="varial.js"></script>
+  <script type="module" src="invoice.js"></script>
+</head>
+<body>
+  <main class="payer">
+    <header><strong class="brand">Billet</strong><div class="network"></div></header>
+    <p id="notice" role="status">Checking the ledger…</p>
+    <div id="invoice"></div>
+  </main>
+</body>
+</html>

@@ -1,10 +1,10 @@
 @font-face {
   font-family:Schibsted; font-style:normal; font-weight:400 900; font-display:swap;
-  src:url(/schibsted.woff2) format("woff2");
+  src:url(schibsted.woff2) format("woff2");
 }
 @font-face {
   font-family:Fragment; font-style:normal; font-weight:400; font-display:swap;
-  src:url(/fragment.woff2) format("woff2");
+  src:url(fragment.woff2) format("woff2");
 }
 :root {
   --paper:#f7f5ef;
@@ -28,4 +28,25 @@
   white-space:nowrap; font:600 15px/1.2 var(--ui); letter-spacing:0;
 }
 .asset img { flex:none; width:32px; height:32px }
-.asset img[src="/stellar.svg"] { filter:brightness(0) }
+.asset img[src$="stellar.svg"] { filter:brightness(0) }
+
+/* The same menu and footer on every page */
+.top,.foot { display:flex; align-items:center; width:min(90%,1520px); margin:auto; border-bottom:1px solid var(--line); font:520 15px/1.4 var(--ui) }
+.top { min-height:76px; gap:clamp(28px,3.6vw,68px) }
+.top nav { display:flex; gap:clamp(20px,2.2vw,40px); width:auto; order:0 }
+.top nav a,.foot a { display:inline-flex; align-items:center; min-height:44px; height:auto; padding:0; color:var(--ink); font-weight:520; font-size:15px; text-decoration:none; background:none; box-shadow:none; white-space:nowrap }
+.top nav a[aria-current=page] { text-decoration:underline; text-decoration-color:var(--accent); text-decoration-thickness:2px; text-underline-offset:9px }
+.top nav a:hover,.foot a:hover { color:var(--accent); background:none }
+.top .net { display:flex; align-items:center; gap:6px; margin-left:auto; color:var(--muted); font-size:14px }
+.net img { filter:brightness(0) }
+.foot { flex-wrap:wrap; gap:4px 26px; padding:26px 0 34px; margin-top:clamp(48px,6vw,96px); border:0; border-top:1px solid var(--line) }
+.foot p { flex-basis:100%; margin:8px 0 0; color:var(--muted); font-size:13px; font-weight:400; max-width:95ch }
+.foot .brand { margin-right:auto; font-size:25px; font-weight:740 }
+@media(max-width:740px) {
+  .top { flex-wrap:wrap; gap:0; padding:10px 0 4px; min-height:0 }
+  .top .brand { font-size:25px }
+  .foot .brand { flex-basis:100% }
+  .top nav { order:1; flex-basis:100%; gap:24px; justify-content:start }
+}
+@media(max-width:360px) { .top nav { gap:10px } .top nav a { font-size:13.5px } }
+@media print { .top nav,.foot { display:none } }

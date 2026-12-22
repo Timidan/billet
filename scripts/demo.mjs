@@ -242,7 +242,7 @@ async function demo() {
   const stamp = Date.now();
   const payerFile = path + '.payer';
   checkClosed(path);
-  for (const dest of [path, file, payerFile, path + '.bonus.json']) {
+  for (const dest of [path, file, payerFile]) {
     const suffix = dest === payerFile ? '.payer' : '.bak';
     if (existsSync(dest)) renameSync(dest, dest + '.' + stamp + suffix);
   }

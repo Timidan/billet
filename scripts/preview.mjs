@@ -20,17 +20,15 @@ export async function replay() {
   return { db, receipt };
 }
 
-if (isMain(import.meta.url)) {
+export async function start(port) {
   const { db, receipt } = await replay();
   const app = createApp(db, receipt, {
     readOnly: true,
     config: () => ({ version: 2, split: receipt.split, totalUnclaimed: 0n }),
     balance: () => BigInt(receipt.balance),
   });
-  app.listen(Number(process.env.PORT || 3000), '127.0.0.1', () => {
-    const root = 'http://127.0.0.1:' + app.address().port;
-    console.log('Billet · ' + root);
-    console.log('Distributor agreements · ' + root + '/agreements');
-    console.log('Fixed-share Testnet replay · ' + root + '/app');
-  });
+  await new Promise((done, fail) => app.once('error', fail).listen(port, '127.0.0.1', done));
+  return { app, root:'http://127.0.0.1:' + app.address().port };
 }
+
+if (isMain(import.meta.url)) console.log('Billet · ' + (await start(Number(process.env.PORT || 3000))).root);

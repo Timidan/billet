@@ -1,5 +1,6 @@
-// One sheet per percent of the payment or sales target, matching the bar below.
-export function createRail(canvas, slider) {
+// One sheet per percent of the sales target, matching the bar below. The
+// surface is whatever the pointer moves over, a slider or the drawing itself.
+export function createRail(canvas, surface) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return () => {};
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -101,13 +102,13 @@ export function createRail(canvas, slider) {
   function request() {
     if (!frame) frame = requestAnimationFrame(draw);
   }
-  slider.onpointermove = event => {
+  surface.onpointermove = event => {
     if (event.pointerType === 'touch' || reduced.matches) return;
     hover = true;
     focus = event.offsetX / width;
     request();
   };
-  slider.onpointerleave = () => { hover = false; request(); };
+  surface.onpointerleave = () => { hover = false; request(); };
   new ResizeObserver(() => {
     width = canvas.clientWidth;
     height = canvas.clientHeight;

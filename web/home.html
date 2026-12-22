@@ -4,225 +4,108 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#f7f5ef">
-  <meta name="description" content="Billet splits each invoice payment between you and your sales partner. Pay commissions and cover sales bonuses in USDC on Stellar.">
-  <title>Billet — Split USDC sales with your partners</title>
-  <link rel="preload" href="/schibsted.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/fragment.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/identity.css">
-  <link rel="stylesheet" href="/home.css">
-  <script type="module" src="/home.js"></script>
+  <meta name="description" content="Pay sales partners in USDC on Stellar. Billet sets the bonus aside as you sell, so it is there when your partner earns it.">
+  <title>Billet · Partner bonuses that fund themselves</title>
+  <link rel="preload" href="schibsted.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="identity.css">
+  <link rel="stylesheet" href="site.css">
+  <script type="module" src="home.js"></script>
 </head>
 <body>
-  <svg hidden xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <symbol id="link" viewBox="0 0 24 24"><path d="M9 15l6-6M7 11l-2 2a4.24 4.24 0 0 0 6 6l2-2M11 7l2-2a4.24 4.24 0 0 1 6 6l-2 2"/></symbol>
-    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
-    <symbol id="arrow" viewBox="0 0 24 24"><path d="M2 12h19m-7-7 7 7-7 7"/></symbol>
-    <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
-    <symbol id="reset" viewBox="0 0 24 24"><path d="M3 3v7h7M3.5 9a9 9 0 1 1 .4 7"/></symbol>
-  </svg>
-  <a class="skip" href="#payout">Skip to payout simulator</a>
-  <header class="wrap">
-    <a class="brand" href="/" aria-label="Billet home">Billet</a>
-    <nav aria-label="Main">
-      <a href="#why">Why Billet</a>
-      <a href="#how">How it works</a>
-      <a href="/agreements">Agreements</a>
-    </nav>
-    <a class="network" href="#stellar" aria-label="Why Stellar? See the payments and bonus">Why <img src="/stellar.svg" alt="" width="26" height="26"><strong>Stellar</strong></a>
-    <a class="open" href="/app">View invoices <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-  </header>
-  <main>
-    <section id="payout" class="wrap single" aria-labelledby="title">
-      <div class="intro">
-        <h1 id="title"><span class="single-only">Split sales with<br>your partners.</span><span class="bonus-only">Give your partner<br>a sales bonus.</span></h1>
-        <p class="single-only">Import your sales CSV to check commissions after refunds. If you collect USDC on Stellar, you can pay yourself and your partner in one transaction.</p>
-        <p class="bonus-only">Your partner earns 10%. If sales reach 1,000&nbsp;USDC by the deadline, they earn 20% on every sale. Billet sets money aside to cover the difference.</p>
-      </div>
-      <figure>
-        <div class="payment single-only">
-          <span>Customer pays</span>
-          <strong>100 <span class="asset"><img src="/usdc.svg" alt="" width="28" height="28">USDC</span></strong>
-          <span class="demo">Example<span> payment</span></span>
-        </div>
-        <div class="instrument">
-          <canvas id="rail" aria-hidden="true"></canvas>
-          <div class="balance" aria-hidden="true">
-            <span class="pub"></span><span class="hold"></span><span class="dist"></span><span class="pending"></span>
-            <i class="grip"><svg viewBox="0 0 24 24"><path d="M2 12h20M8 6l-6 6 6 6m8-12 6 6-6 6"/></svg></i>
-          </div>
-          <input type="range" id="slider" min="1" max="99" value="90" aria-label="Your share of the payment" aria-describedby="split-hint">
-        </div>
-        <figcaption class="bonus-only">
-          <label for="volume">Approved sales
-            <span class="sales">
-              <input id="volume" type="text" inputmode="numeric" value="990" maxlength="6" autocomplete="off" aria-describedby="amount-error" spellcheck="false">
-              <span class="target" aria-hidden="true">/ 1,000</span>
-              <span class="asset"><img src="/usdc.svg" width="32" height="32" alt="">USDC</span>
-            </span>
-          </label>
-          <span id="scale">Drag to change sales<span class="sr"> or press the arrow keys. Each sheet represents 10 USDC.</span></span>
-          <span id="remaining">10 USDC to go</span>
-        </figcaption>
-        <p id="amount-error" role="alert"></p>
-      </figure>
-      <div class="single-only sale">
-        <dl class="accounting split">
-          <div><dt><i class="pub"></i>You get</dt><dd><span id="your-cut">90</span> USDC</dd></div>
-          <div><dt><i class="dist"></i>Your partner gets</dt><dd><span id="partner-cut">10</span> USDC <small id="commission-rate">(10%)</small></dd></div>
-        </dl>
-        <p id="split-hint">Drag the spiral to change the split</p>
-        <div class="next-example">
-          <a class="review-sales" href="/payouts">Review monthly payouts <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-          <a class="textlink" href="/?sales=990">Try a sales bonus <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-          <a class="textlink why-link" href="#why">Why Billet <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-        </div>
-      </div>
-      <dl class="accounting bonus-only" aria-label="Payouts in test USDC">
-        <div><dt><i class="pub"></i>You get</dt><dd id="publisher">800</dd></div>
-        <div><dt><i class="hold"></i>Set aside</dt><dd id="reserve">91</dd></div>
-        <div><dt><i class="dist"></i>Your partner</dt><dd><span id="distributor">99</span> <span id="rate">10%</span></dd></div>
-      </dl>
-      <div class="controls bonus-only">
-        <p role="status" aria-atomic="true" id="explain">
-          <strong id="result">One more sale of 10 USDC earns your partner 101&nbsp;USDC.</strong>
-          <span id="math">10 from the sale + 91 held = 101&nbsp;USDC</span>
-        </p>
-        <span id="simulation">Simulation. No&nbsp;funds&nbsp;move.</span>
-        <div class="choices" role="group" aria-label="Choose an outcome" aria-describedby="simulation">
-          <button data-step="approved" aria-pressed="false"><span id="approve-label">Add 10 USDC sale</span> <svg aria-hidden="true" class="next"><use href="#arrow"/></svg><svg aria-hidden="true" class="tick"><use href="#check"/></svg></button>
-          <button data-step="direct" aria-pressed="false">Unapproved sale</button>
-          <button data-step="expired" aria-pressed="false">Miss the deadline</button>
-        </div>
-        <button id="restart" disabled><svg aria-hidden="true"><use href="#reset"/></svg>Reset</button>
-        <div class="tools">
-          <a class="back-sale" href="/">One sale</a>
-          <button id="copy" type="button"><svg aria-hidden="true"><use href="#link"/></svg><span>Copy link</span></button>
-          <a id="statement" href="/agreements?outcome=before"><span>View statement</span> <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-        </div>
-        <span role="status" class="sr" id="feedback"></span>
-      </div>
-    </section>
-    <section id="how" aria-labelledby="intro-title">
-      <div class="wrap guide">
-        <div>
-          <h2 id="intro-title">How does the bonus work?</h2>
-          <p>In this example, your partner earns 10% per sale. At 1,000 USDC in approved sales, they earn 20% on every sale, including earlier ones.</p>
-          <p id="rule"></p>
-          <a class="textlink" href="/agreements?outcome=reached"><span>View the payout statement</span> <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-        </div>
-        <div id="breakdown">
-          <fieldset>
-            <legend class="sr">Compare the same agreement in test USDC</legend>
-            <label><input type="radio" name="case" value="approved" checked>Target met</label>
-            <label><input type="radio" name="case" value="direct">Unapproved sale</label>
-            <label><input type="radio" name="case" value="expired">Deadline missed</label>
-          </fieldset>
-          <table>
-            <thead><tr><th scope="col"><span class="asset"><img src="/usdc.svg" width="32" height="32" alt="">USDC</span></th><th scope="col">Before</th><th scope="col">Change</th><th scope="col">After</th></tr></thead>
-            <tbody></tbody>
-          </table>
-          <p id="reason" role="status"></p>
-        </div>
-      </div>
-    </section>
-    <section class="wrap" id="why" aria-labelledby="why-title">
-      <div class="example-head">
-        <h2 id="why-title">What’s one more sale worth?</h2>
-        <a class="source" href="https://www.hostarmada.com/blog/hostarmada-affiliate-program-earn-up-to-250-per-sale/#h-higher-hostarmada-commission-tiers-are-retroactive" target="_blank" rel="noopener">HostArmada’s commission example<svg aria-hidden="true"><use href="#external"/></svg></a>
-      </div>
-      <div class="example">
-        <button class="slips" type="button" aria-label="Show 10 sales">
-          <svg viewBox="0 0 760 364" aria-hidden="true">
-            <defs>
-              <pattern id="stripes" width="33" height="24" patternUnits="userSpaceOnUse">
-                <path stroke="var(--paper)" stroke-width="22" stroke-dasharray="3 2 1 2 5 2 2 4 1 3 3 1 1 3" d="M0 12H33"/>
-              </pattern>
-              <g id="slip">
-                <path fill="currentColor" stroke="var(--paper)" stroke-width="2" d="M-85-121H85V64a9 9 0 0 0 0 18v39H-85V82a9 9 0 0 0 0-18Z"/>
-                <path d="M-72 73H72" stroke-dasharray="5 4" stroke="var(--paper)" stroke-width="1.4"/>
-                <path d="M-67 86H67V108H-67Z" fill="url(#stripes)"/>
-                <g id="engraving" stroke="var(--paper)" stroke-width="1.05" transform="translate(0 4)"></g>
-                <path fill="currentColor" d="M-59-19H59V27H-59Z"/>
-              </g>
-            </defs>
-            <g id="receipts"></g>
-          </svg>
-        </button>
-        <div>
-          <fieldset>
-            <legend class="sr">Qualifying website hosting sales in one month</legend>
-            <label><input type="radio" name="referrals" value="10">10 sales</label>
-            <label><input type="radio" name="referrals" value="11" checked>11 sales</label>
-          </fieldset>
-          <div id="difference" role="status" aria-atomic="true">
-            <div class="earned"><strong id="gain">+$410</strong><span id="which-sale">on sale 11</span></div>
-            <div><span>New commission</span><b id="sale-fee">+$110</b></div>
-            <div><span id="earlier">10 earlier sales × $30</span><b id="uplift">+$300</b></div>
-            <div class="month"><span>Monthly total</span><b><span id="previous">$800</span> → <span id="earnings">$1,210</span></b></div>
-          </div>
-          <a class="textlink" href="/agreements?outcome=reached">How Billet covers 101 <span class="asset"><img src="/usdc.svg" width="22" height="22" alt="">USDC</span> <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-        </div>
-      </div>
-      <div class="reports">
-        <a class="source" href="https://pixomi.ai/affiliate-program/#:~:text=How%20does%20the%20monthly%20tiered%20affiliate%20commission%20work" target="_blank" rel="noopener">
-          <span>Pixomi AI<svg aria-hidden="true"><use href="#external"/></svg></span>
-          <svg class="plot" viewBox="0 0 180 32" aria-hidden="true">
-            <path d="M0 8H120M0 24H180" stroke="var(--ink)" stroke-width="9"/>
-            <path d="M120 24H180" stroke="var(--accent)" stroke-width="9"/>
-          </svg>
-          <b>20% → 30%</b><span>All eligible first purchases once monthly sales pass $1,000</span>
-        </a>
-        <a class="source" href="https://impact.com/downloads/case-studies/BILL-case-study-1225.pdf#page=10" target="_blank" rel="noopener">
-          <span>BILL<svg aria-hidden="true"><use href="#external"/></svg><span class="sr"> impact.com case study, PDF page 10</span></span>
-          <svg class="plot" viewBox="0 0 180 32" aria-hidden="true">
-            <pattern id="hours" width="18" height="32" patternUnits="userSpaceOnUse">
-              <path d="M1 4H16V28H1Z" fill="var(--paper)" stroke="var(--ink)" stroke-width="1.5"/>
-            </pattern>
-            <path d="M0 0H180V32H0Z" fill="url(#hours)"/>
-            <path d="M1 16H72" stroke="var(--ink)" stroke-dasharray="15 3" stroke-width="24"/>
-          </svg>
-          <b>4–10 hours/month</b><span>Saved on affiliate admin with impact.com</span>
-        </a>
-        <a class="source" href="https://www.enable.com/customers/ecmds-rebate-reset-from-one-size-fits-all-to-tailoring-rebate-programs#:~:text=Overpayments" target="_blank" rel="noopener">
-          <span>ECMD<svg aria-hidden="true"><use href="#external"/></svg></span>
-          <svg class="plot" viewBox="0 0 180 32" aria-hidden="true">
-            <defs><g id="person" stroke="var(--ink)" stroke-width="1.7">
-              <circle cx="10" cy="8" r="5"/><path d="M2 29V23a8 8 0 0 1 16 0v6Z"/>
-            </g></defs>
-            <g fill="var(--ink)"><use href="#person"/><use href="#person" x="23"/><use href="#person" x="46"/><use href="#person" x="69"/><use href="#person" x="92"/><use href="#person" x="115"/></g>
-            <use href="#person" x="138"/><use href="#person" x="161"/>
-          </svg>
-          <b>6–8 people or teams</b><span>Per rebate. An overpayment led ECMD to buy rebate software.</span>
-        </a>
-      </div>
-    </section>
-    <section class="wrap guide" id="stellar" aria-labelledby="stellar-title">
+<header class="top">
+  <a class="brand" href="./" aria-label="Billet home">Billet</a>
+  <nav aria-label="Main">
+    <a href="./#how">How it works</a>
+    <a href="agreements.html">Agreements</a>
+    <a href="new.html">New agreement</a>
+  </nav>
+  <span class="net"><img src="stellar.svg" alt="" width="22" height="22">Stellar Testnet</span>
+</header>
+<main>
+  <section class="wrap hero" aria-labelledby="title">
+    <div class="intro">
+      <h1 id="title">Partner bonuses that fund themselves</h1>
       <div>
-        <h2 id="stellar-title">Why Stellar?</h2>
-        <p>You can calculate a bonus in a spreadsheet. A Stellar smart contract can hold the money for it and pay your partner as soon as they hit the target.</p>
-        <p>On Stellar Testnet, Billet’s contract checked each signed invoice. The final 10 test USDC sale released 91 from the reserve.</p>
-        <a class="textlink" href="/agreements?outcome=reached">Trace the payout of 101 <span class="asset"><img src="/issued.svg" width="22" height="22" alt="">Test USDC</span> <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-      </div>
-      <div>
-        <h3>Three equal payments on Stellar Testnet</h3>
-        <p>One buyer paid the same amount three times. Each invoice had its own <a class="source" href="https://stellar.org/blog/developers/introducing-bell-protocol-30-on-stellar" target="_blank" rel="noopener">Stellar address<svg aria-hidden="true"><use href="#external"/></svg></a> that carried its invoice ID. All three payments reached one treasury, with no memo to type.</p>
-        <div class="entries">
-          <div><span>Invoice</span><span>Address</span><span class="asset"><img src="/issued.svg" width="32" height="32" alt="">Test USDC</span></div>
-          <a href="https://stellar.expert/explorer/testnet/tx/9fa99eb44fb0434b184394e29007b918e628081085e65726fc9e6c13a9628c98" target="_blank" rel="noopener" aria-label="INV-0001, address ending in E5FG, 100 test USDC. Open Stellar Expert in a new tab">
-            <span>INV-0001</span><samp>WDVQ…<b>E5FG</b></samp><span>100.00 <svg aria-hidden="true"><use href="#external"/></svg></span>
-          </a>
-          <a href="https://stellar.expert/explorer/testnet/tx/b70bebe433d853b3a85164782957caa275160c2431a4b0b653cb3060d1af9e2a" target="_blank" rel="noopener" aria-label="INV-0002, address ending in JMWG, 100 test USDC. Open Stellar Expert in a new tab">
-            <span>INV-0002</span><samp>WDVQ…<b>JMWG</b></samp><span>100.00 <svg aria-hidden="true"><use href="#external"/></svg></span>
-          </a>
-          <a href="https://stellar.expert/explorer/testnet/tx/6632d5903fafdcc3d71cbd282ec9c91d69f864684cb150150c51a90f716f5caa" target="_blank" rel="noopener" aria-label="INV-0003, address ending in N4HG, 100 test USDC. Open Stellar Expert in a new tab">
-            <span>INV-0003</span><samp>WDVQ…<b>N4HG</b></samp><span>100.00 <svg aria-hidden="true"><use href="#external"/></svg></span>
-          </a>
+        <p>Your partner earns on every sale. When they hit the target, the higher rate covers every earlier sale too. Billet sets that money aside as you sell, so it’s there when they earn it.</p>
+        <div class="row">
+          <a class="button primary" href="new.html">Create an agreement</a>
+          <a class="button" href="agreement.html?example=bonus">See one on Testnet</a>
         </div>
-        <a class="textlink" href="/app?compare=deposits">Match the three payments <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-        <a class="textlink" href="/app?view=activity">View Testnet activity <svg aria-hidden="true"><use href="#arrow"/></svg></a>
       </div>
-    </section>
-  </main>
-  <footer class="wrap"><a class="brand" href="/">Billet</a><a href="/agreements">Agreements</a><a href="/app">Invoice ledger</a></footer>
+    </div>
+    <div id="picture"></div>
+    <div class="try">
+      <p id="story" role="status"></p>
+      <div class="row">
+        <button class="button" id="last">Add the last 10 USDC sale</button>
+        <button class="button" id="miss">Miss the deadline</button>
+        <button class="link" id="again" hidden>Start over</button>
+      </div>
+    </div>
+  </section>
+  <section class="dark" id="how" aria-labelledby="how-title">
+    <div class="wrap">
+      <h2 id="how-title">How it works</h2>
+      <ol class="how">
+        <li><svg id="terms" viewBox="0 0 320 150" aria-hidden="true"></svg><h3>Agree on the rates</h3><p>A rate for every sale, a target, a deadline and the rate at the target. Once it’s on Stellar, neither of you can change it.</p></li>
+        <li><svg id="grow" viewBox="0 0 320 150" aria-hidden="true"></svg><h3>Send payment links</h3><p>Each customer payment is split on the spot. Near the target, part of your share is set aside.</p></li>
+        <li><svg id="ends" viewBox="0 0 320 150" aria-hidden="true"></svg><h3>Hit the target or miss it</h3><p>The sale that hits the target pays the whole bonus in the same transaction. If the deadline passes first, the money comes back to you.</p></li>
+      </ol>
+    </div>
+  </section>
+  <section class="wrap" aria-labelledby="real-title">
+    <h2 id="real-title">Real programs pay this way</h2>
+    <p class="note">Rates from their own pages. Neither company uses Billet.</p>
+    <div class="example">
+      <button class="slips" type="button">
+        <svg viewBox="0 0 760 364" aria-hidden="true">
+          <defs>
+            <pattern id="stripes" width="33" height="24" patternUnits="userSpaceOnUse"><path stroke="var(--paper)" stroke-width="22" stroke-dasharray="3 2 1 2 5 2 2 4 1 3 3 1 1 3" d="M0 12H33"/></pattern>
+            <g id="slip">
+              <path fill="currentColor" stroke="var(--paper)" stroke-width="2" d="M-85-121H85V64a9 9 0 0 0 0 18v39H-85V82a9 9 0 0 0 0-18Z"/>
+              <path d="M-72 73H72" stroke-dasharray="5 4" stroke="var(--paper)" stroke-width="1.4"/>
+              <path d="M-67 86H67V108H-67Z" fill="url(#stripes)"/>
+              <g id="engraving" fill="none" stroke="var(--paper)" stroke-width="1.05" transform="translate(0 4)"></g>
+              <path fill="currentColor" d="M-59-19H59V27H-59Z"/>
+            </g>
+          </defs>
+          <g id="receipts"></g>
+        </svg>
+      </button>
+      <div>
+        <h3><a href="https://www.hostarmada.com/blog/hostarmada-affiliate-program-earn-up-to-250-per-sale/" target="_blank" rel="noopener">HostArmada</a></h3>
+        <p>Ten hosting sales in a month pay $80 each. The eleventh lifts all eleven to $110.</p>
+        <p class="gain" role="status"><strong id="gain"></strong> <span id="gain-note"></span></p>
+        <button class="button" id="slip-toggle"></button>
+      </div>
+    </div>
+    <div class="example">
+      <svg id="stairs" viewBox="0 0 760 250" role="img" aria-label="20% on every sale, then 30%, 40% and 50% once monthly sales pass $1,000, $3,000 and $5,000"></svg>
+      <div>
+        <h3><a href="https://pixomi.ai/affiliate-program/" target="_blank" rel="noopener">Pixomi AI</a></h3>
+        <p>Four rates. The highest one reached applies to every valid sale that month, and refunded sales don’t count.</p>
+        <a class="button" href="new.html?example=pixomi">Try these rates</a>
+      </div>
+    </div>
+  </section>
+  <section class="wrap" id="proof" aria-labelledby="proof-title">
+    <h2 id="proof-title">It already ran on Testnet</h2>
+    <div id="runs" class="runs"></div>
+  </section>
+  <section class="wrap" id="stellar" aria-labelledby="stellar-title">
+    <h2 id="stellar-title">Why Stellar?</h2>
+    <div class="why">
+      <p>A spreadsheet can work out a bonus. A Stellar contract can hold the money for it. The customer’s payment, your share and your partner’s bonus all settle in one transaction, or none of them do.</p>
+      <p>Every payment goes to an address that carries its invoice number, so there is no memo to forget. Your partner can check the terms, the sales and the money set aside without asking you.</p>
+    </div>
+  </section>
+</main>
+<footer class="foot">
+  <a class="brand" href="./" aria-label="Billet home">Billet</a>
+  <a href="payouts.html">Check a past month</a>
+  <a href="splits.html">Fixed splits</a>
+  <p>Billet runs on Stellar Testnet with test money only. It is independent software, not affiliated with or endorsed by the Stellar Development Foundation. “Stellar” is a trademark of the Stellar Development Foundation. All rights reserved.</p>
+</footer>
 </body>
 </html>

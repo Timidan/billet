@@ -95,6 +95,7 @@ function render() {
   const bps = value => dollars(value) / 100000n;
   report = partnerStatement(sales, {target:goal, paid:sent, base:bps(base), bonus:bps(bonus)});
   const {volume, earned, excluded, rate, due, rows, increase, reserve} = report;
+  $('#use').href = 'new.html?' + new URLSearchParams({ base:Number(base), target:goal ? decimal(goal) : '', bonus:Number(bonus) });
   $('#print-summary').textContent = `${$('#period').selectedOptions[0].text} · ${$('#source').textContent}. No money sent.\n` +
     (Number(base) === Number(bonus) ? `Flat commission of ${base}% on approved sales.` :
       `Commission starts at ${base}% and rises to ${bonus}% on all approved sales at ${money(goal)} USDC.`);

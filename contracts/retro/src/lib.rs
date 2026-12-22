@@ -1,53 +1,79 @@
 #![no_std]
 
 use soroban_sdk::{
-    address_payload::AddressPayload, contract, contracterror, contractevent, contractimpl,
-    contracttype, panic_with_error, symbol_short, token::TokenClient, xdr::ToXdr, Address, BytesN,
-    Env, MuxedAddress,
+    contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error,
+    symbol_short, token::TokenClient, xdr::ToXdr, Address, BytesN, Env, MuxedAddress, Vec,
 };
 
 #[contract]
-pub struct RetroTreasury;
+pub struct Agreement;
+
+/// From `min` in net sales, every sale earns `bps` basis points.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Level {
+    pub min: i128,
+    pub bps: u32,
+}
 
 #[contracttype]
 #[derive(Clone)]
 pub struct Status {
-    pub publisher: Address,
+    pub seller: Address,
+    /// Approves invoices. It never receives money.
+    pub signer: BytesN<32>,
     pub partner: Address,
     pub token: Address,
-    pub target: i128,
+    pub levels: Vec<Level>,
     pub deadline: u64,
-    pub volume: i128,
-    pub publisher_due: i128,
-    pub partner_due: i128,
-    pub reserve: i128,
-    pub publisher_owed: i128,
+    /// Sales minus refunds.
+    pub sales: i128,
+    /// The seller's running total. Refunds come out of the seller's own
+    /// wallet, so they lower it, below zero if need be.
+    pub seller_total: i128,
+    pub partner_total: i128,
+    /// Always `sales - seller_total - partner_total`.
+    pub held: i128,
+    /// Shares that could not be delivered and wait for `claim`.
+    pub seller_owed: i128,
     pub partner_owed: i128,
-    pub expired: bool,
+    pub last_invoice: u64,
+    pub closed: bool,
 }
 
 #[contracttype]
-enum Key {
-    Signer,
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Sale {
+    pub payer: Address,
+    pub amount: i128,
+    /// Commission this payment released, including any for earlier sales.
+    pub partner: i128,
+    pub at: u64,
+    pub refunded: bool,
+}
+
+#[contracttype]
+pub enum Key {
     Status,
-    Paid(u64),
+    Sale(u64),
 }
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum Error {
-    InvalidDeal = 1,
+    InvalidTerms = 1,
     InvalidPayment = 2,
     AlreadyPaid = 3,
     Closed = 4,
     TooEarly = 5,
     NoClaim = 6,
     InvalidSurplus = 7,
+    NotRefundable = 8,
 }
 
-#[contractevent(topics = ["eligible"], data_format = "single-value")]
-pub struct Eligible {
+#[contractevent(topics = ["sale"], data_format = "single-value")]
+pub struct Sold {
     #[topic]
     pub invoice: u64,
     #[topic]
@@ -55,181 +81,264 @@ pub struct Eligible {
     pub amount: i128,
 }
 
-#[contractevent(topics = ["threshold"], data_format = "single-value")]
-pub struct Threshold {
-    pub volume: i128,
+#[contractevent(topics = ["refund"], data_format = "single-value")]
+pub struct Refunded {
+    #[topic]
+    pub invoice: u64,
+    #[topic]
+    pub payer: Address,
+    pub amount: i128,
 }
 
-#[contractevent(topics = ["expired"], data_format = "single-value")]
-pub struct Expired {
-    pub released: i128,
+#[contractevent(topics = ["closed"], data_format = "single-value")]
+pub struct Released {
+    pub amount: i128,
 }
 
-#[contractevent(topics = ["settled"], data_format = "single-value")]
-pub struct Settled {
+#[contractevent(topics = ["status"], data_format = "single-value")]
+pub struct Updated {
     pub status: Status,
 }
 
 fn save(env: &Env, status: Status) {
     env.storage().instance().set(&Key::Status, &status);
-    Settled { status }.publish(env);
+    Updated { status }.publish(env);
+}
+
+/// Keep records readable for about 30 days past the deadline, as far as the
+/// network allows. Ledgers close roughly every five seconds.
+fn lifetime(env: &Env, deadline: u64) -> u32 {
+    let left = deadline.saturating_sub(env.ledger().timestamp()) / 5 + 518_400;
+    left.min(env.storage().max_ttl() as u64) as u32
+}
+
+fn commission(volume: i128, bps: u32) -> i128 {
+    volume * bps as i128 / 10_000
+}
+
+/// What both sides have earned in total after a sale. The partner never goes
+/// down. The seller stops at the most they could keep if the next sale landed
+/// exactly on any target still ahead.
+fn totals(levels: &Vec<Level>, sales: i128, paid: i128) -> (i128, i128) {
+    let mut bps = 0;
+    for level in levels.iter().filter(|l| l.min <= sales) {
+        bps = level.bps;
+    }
+    let partner = paid.max(commission(sales, bps));
+    let mut seller = sales - partner;
+    for next in levels.iter().filter(|l| l.min > sales) {
+        seller = seller.min(next.min - paid.max(commission(next.min, next.bps)));
+    }
+    (seller, partner)
 }
 
 // A failed outbound transfer remains a debt to that recipient. Never count it
-// as cash available for the other recipient or for the conditional commission.
-fn payout(env: &Env, asset: &TokenClient, payee: &Address, delta: i128) -> i128 {
-    if delta > 0
+// as cash available for the other recipient or for a future commission.
+fn payout(env: &Env, asset: &TokenClient, to: &Address, amount: i128) -> i128 {
+    if amount > 0
         && !matches!(
-            asset.try_transfer(&env.current_contract_address(), payee, &delta),
+            asset.try_transfer(&env.current_contract_address(), to, &amount),
             Ok(Ok(()))
         )
     {
-        delta
+        amount
     } else {
         0
     }
 }
 
 #[contractimpl]
-impl RetroTreasury {
-    /// The publisher supplies an immutable invoice verification key. The G
-    /// address derived from it receives payments, independently of signer changes.
+impl Agreement {
+    /// Terms are fixed for the life of the contract.
     pub fn __constructor(
         env: Env,
-        publisher: BytesN<32>,
+        seller: Address,
+        signer: BytesN<32>,
         partner: Address,
         token: Address,
-        target: i128,
+        levels: Vec<Level>,
         deadline: u64,
     ) {
-        let recipient = Address::from_payload(
-            &env,
-            AddressPayload::AccountIdPublicKeyEd25519(publisher.clone()),
-        );
-        if target <= 0
-            || deadline <= env.ledger().timestamp()
-            || recipient == partner
-            || partner == env.current_contract_address()
-        {
-            panic_with_error!(&env, Error::InvalidDeal);
+        let this = env.current_contract_address();
+        let mut valid = (1..=5).contains(&levels.len())
+            && deadline > env.ledger().timestamp()
+            && seller != partner
+            && seller != this
+            && partner != this;
+        let mut last: Option<Level> = None;
+        for level in levels.iter() {
+            valid &= level.bps <= 10_000
+                && level.min <= i128::MAX / 10_000
+                && last.map_or(level.min == 0, |l| level.min > l.min && level.bps >= l.bps);
+            last = Some(level);
+        }
+        if !valid {
+            panic_with_error!(&env, Error::InvalidTerms);
         }
         let storage = env.storage().instance();
-        storage.set(&Key::Signer, &publisher);
         storage.set(
             &Key::Status,
             &Status {
-                publisher: recipient,
+                seller,
+                signer,
                 partner,
                 token,
-                target,
+                levels,
                 deadline,
-                volume: 0,
-                publisher_due: 0,
-                partner_due: 0,
-                reserve: 0,
-                publisher_owed: 0,
+                sales: 0,
+                seller_total: 0,
+                partner_total: 0,
+                held: 0,
+                seller_owed: 0,
                 partner_owed: 0,
-                expired: false,
+                last_invoice: 0,
+                closed: false,
             },
         );
-        storage.extend_ttl(17_280, 518_400);
+        let ttl = lifetime(&env, deadline);
+        storage.extend_ttl(ttl, ttl);
     }
 
     pub fn status(env: Env) -> Status {
-        let storage = env.storage().instance();
-        storage.extend_ttl(17_280, 518_400);
-        storage.get(&Key::Status).unwrap()
+        env.storage().instance().get(&Key::Status).unwrap()
     }
 
-    /// Each invoice is signed off chain. Only accepting it creates a ledger key.
-    pub fn pay(env: Env, payer: Address, dest: MuxedAddress, amount: i128, sig: BytesN<64>) {
+    pub fn sale(env: Env, invoice: u64) -> Option<Sale> {
+        env.storage().persistent().get(&Key::Sale(invoice))
+    }
+
+    /// Replaces a lost approval key. Unpaid links signed with the old one stop working.
+    pub fn set_signer(env: Env, signer: BytesN<32>) {
         let mut s = Self::status(env.clone());
-        if env.ledger().timestamp() >= s.deadline || s.expired {
+        s.seller.require_auth();
+        s.signer = signer;
+        save(&env, s);
+    }
+
+    /// The seller approves each invoice off chain, for one wallet (`only_payer`)
+    /// or for anyone with the link. The seller may pay in a sale taken elsewhere.
+    pub fn pay(
+        env: Env,
+        payer: Address,
+        dest: MuxedAddress,
+        amount: i128,
+        only_payer: bool,
+        sig: BytesN<64>,
+    ) {
+        let mut s = Self::status(env.clone());
+        if env.ledger().timestamp() >= s.deadline || s.closed {
             panic_with_error!(&env, Error::Closed);
         }
         let this = env.current_contract_address();
         if amount <= 0
             || dest.address() != this
             || dest.id().is_none()
-            || payer == s.publisher
             || payer == s.partner
             || payer == this
         {
             panic_with_error!(&env, Error::InvalidPayment);
         }
         let invoice = dest.id().unwrap();
-        let paid = Key::Paid(invoice);
+        let key = Key::Sale(invoice);
         let records = env.storage().persistent();
-        if records.has(&paid) {
+        if records.has(&key) {
             panic_with_error!(&env, Error::AlreadyPaid);
         }
         payer.require_auth();
-        let signer = env.storage().instance().get(&Key::Signer).unwrap();
         let message = (
-            symbol_short!("billet_v1"),
+            symbol_short!("billet_v2"),
             env.ledger().network_id(),
             this,
             invoice,
-            payer.clone(),
+            only_payer.then(|| payer.clone()),
             amount,
             s.deadline,
         )
             .to_xdr(&env);
-        env.crypto().ed25519_verify(&signer, &message, &sig);
-        records.set(&paid, &true);
-        records.extend_ttl(&paid, 17_280, 518_400);
+        env.crypto().ed25519_verify(&s.signer, &message, &sig);
+
+        s.sales += amount;
+        let (seller, partner) = totals(&s.levels, s.sales, s.partner_total);
+        let released = partner - s.partner_total;
+        records.set(
+            &key,
+            &Sale {
+                payer: payer.clone(),
+                amount,
+                partner: released,
+                at: env.ledger().timestamp(),
+                refunded: false,
+            },
+        );
+        let ttl = lifetime(&env, s.deadline);
+        records.extend_ttl(&key, ttl, ttl);
+        env.storage().instance().extend_ttl(ttl, ttl);
+
         let asset = TokenClient::new(&env, &s.token);
         asset.transfer(&payer, &dest, &amount);
-        Eligible {
+        Sold {
             invoice,
             payer,
             amount,
         }
         .publish(&env);
-
-        let previous = s.volume;
-        s.volume += amount;
-        let reached = s.volume >= s.target;
-        if reached && previous < s.target {
-            Threshold { volume: s.volume }.publish(&env);
-        }
-        // Round cumulative amounts once, so payment order and size do not
-        // change the result. Before the threshold the publisher may receive at
-        // most its final entitlement at exactly the target.
-        let partner = if reached { s.volume / 5 } else { s.volume / 10 };
-        let publisher = if reached {
-            s.volume - partner
-        } else {
-            (s.volume - partner).min(s.target - s.target / 5)
-        };
-        s.partner_owed += payout(&env, &asset, &s.partner, partner - s.partner_due);
-        s.publisher_owed += payout(&env, &asset, &s.publisher, publisher - s.publisher_due);
-        s.partner_due = partner;
-        s.publisher_due = publisher;
-        s.reserve = s.volume - publisher - partner;
+        s.partner_owed += payout(&env, &asset, &s.partner, released);
+        s.seller_owed += payout(&env, &asset, &s.seller, seller - s.seller_total);
+        s.partner_total = partner;
+        s.seller_total = seller;
+        s.held = s.sales - seller - partner;
+        s.last_invoice = s.last_invoice.max(invoice);
         save(&env, s);
     }
 
-    /// Anyone may release the reserve once a below-target agreement closes.
+    /// Returns a buyer's money from the seller's wallet and takes the sale off
+    /// the total. Commission already paid stays paid. Later sales make it up.
+    pub fn refund(env: Env, invoice: u64) {
+        let mut s = Self::status(env.clone());
+        s.seller.require_auth();
+        if env.ledger().timestamp() >= s.deadline || s.closed {
+            panic_with_error!(&env, Error::Closed);
+        }
+        let key = Key::Sale(invoice);
+        let records = env.storage().persistent();
+        let mut sale: Sale = match records.get(&key) {
+            Some(sale) => sale,
+            None => panic_with_error!(&env, Error::NotRefundable),
+        };
+        if sale.refunded {
+            panic_with_error!(&env, Error::NotRefundable);
+        }
+        sale.refunded = true;
+        records.set(&key, &sale);
+        // A sale the seller paid in was refunded wherever it was taken.
+        if sale.payer != s.seller {
+            TokenClient::new(&env, &s.token).transfer(&s.seller, &sale.payer, &sale.amount);
+        }
+        s.sales -= sale.amount;
+        s.seller_total -= sale.amount;
+        Refunded {
+            invoice,
+            payer: sale.payer,
+            amount: sale.amount,
+        }
+        .publish(&env);
+        save(&env, s);
+    }
+
+    /// Anyone may close the agreement after the deadline. The seller gets what is left.
     pub fn settle(env: Env) {
         let mut s = Self::status(env.clone());
-        if s.expired || s.volume >= s.target {
+        if s.closed {
             return;
         }
         if env.ledger().timestamp() < s.deadline {
             panic_with_error!(&env, Error::TooEarly);
         }
-        s.expired = true;
-        let released = s.reserve;
-        s.reserve = 0;
-        s.publisher_due += released;
-        s.publisher_owed += payout(
-            &env,
-            &TokenClient::new(&env, &s.token),
-            &s.publisher,
-            released,
-        );
-        Expired { released }.publish(&env);
+        let amount = core::mem::take(&mut s.held);
+        s.closed = true;
+        s.seller_total += amount;
+        s.seller_owed += payout(&env, &TokenClient::new(&env, &s.token), &s.seller, amount);
+        Released { amount }.publish(&env);
         save(&env, s);
     }
 
@@ -237,8 +346,8 @@ impl RetroTreasury {
         let mut s = Self::status(env.clone());
         let amount = if payee == s.partner {
             core::mem::take(&mut s.partner_owed)
-        } else if payee == s.publisher {
-            core::mem::take(&mut s.publisher_owed)
+        } else if payee == s.seller {
+            core::mem::take(&mut s.seller_owed)
         } else {
             0
         };
@@ -250,17 +359,17 @@ impl RetroTreasury {
         save(&env, s);
     }
 
-    /// Direct transfers never count toward volume. Both recipients must agree
-    /// where to return surplus. Neither can spend reserves or outstanding claims.
+    /// Direct transfers never count as sales. Both sides must agree where to
+    /// return them. Neither can spend money set aside or outstanding claims.
     pub fn return_surplus(env: Env, to: Address, amount: i128) {
         let s = Self::status(env.clone());
         let this = env.current_contract_address();
         let asset = TokenClient::new(&env, &s.token);
-        let surplus = asset.balance(&this) - s.reserve - s.partner_owed - s.publisher_owed;
+        let surplus = asset.balance(&this) - s.held - s.partner_owed - s.seller_owed;
         if amount <= 0 || amount > surplus || to == this {
             panic_with_error!(&env, Error::InvalidSurplus);
         }
-        s.publisher.require_auth();
+        s.seller.require_auth();
         s.partner.require_auth();
         asset.transfer(&this, &to, &amount);
     }

@@ -4,9 +4,13 @@
 
 Show the token logo and ticker together by the main amount in simulators, invoices and settlements. In a single-asset table, show them once in the header. Keep the ticker accessible if space calls for an icon alone. For payments match the network, code and issuer before choosing a logo. Show demo-issued assets with the test label and generic coin mark. Keep the issuer visible to payers.
 
-The simulator uses the [official USDC artwork](https://www.circle.com/pressroom). Check [Circle’s Stellar Testnet issuer](https://developers.circle.com/stablecoins/usdc-contract-addresses) before updating the payment display.
+The app uses the [official USDC artwork](https://www.circle.com/pressroom). Check [Circle’s Stellar Testnet issuer](https://developers.circle.com/stablecoins/usdc-contract-addresses) before updating the payment display.
 
-Run commands from the repository root with Node.js 22.12+ or Node 24 LTS and pnpm. Use pnpm 10 on Node 22.12. The repository includes the treasury WASM and its SHA-256 file.
+## Words in the interface
+
+Use you, your partner, customer, sale, set aside, target and deadline. Keep one menu on every page: How it works, Agreements, New agreement.
+
+Run commands from the repository root with Node.js 22.13 or newer and pnpm. The repository includes both contracts' WASM and SHA-256 files.
 
 ## Local checks
 
@@ -33,7 +37,13 @@ pnpm build:agreements
 
 The builds compare both contracts in `target/wasm32v1-none/release/` against their prebuilt bytes and checksums. Investigate any mismatch before replacing files.
 
-## Testnet demonstration
+## Agreements
+
+`pnpm start` serves the site and the read-only replays. The agreement pages talk to Testnet from the browser through `web/chain.js`, which the scripts and tests also use. `web/commission.js` must match the contract's money rule. After changing the contract, rebuild it, record a new run and replace `scripts/agreement-example.json`. See [docs/agreements.md](docs/agreements.md).
+
+`pnpm build` writes the static site to `dist/`.
+
+## Fixed splits on Testnet
 
 ```sh
 pnpm install --frozen-lockfile && pnpm demo && pnpm verify && pnpm web

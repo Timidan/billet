@@ -96,7 +96,7 @@ table { border-collapse:collapse; width:100%; text-align:left; margin-top:18px }
 th,td { padding:11px 12px; border-bottom:1px solid var(--line) }
 th { font-weight:600; font-size:13px; color:var(--muted); background:var(--shade) }
 td { height:60px; overflow-wrap:break-word; max-width:250px }
-#agreements td:not(:first-child),.invoices :is(td:nth-child(3),td:nth-child(4)),td[data-label=Amount] { font:14px/1.5 var(--mono) }
+.invoices :is(td:nth-child(3),td:nth-child(4)),td[data-label=Amount] { font:14px/1.5 var(--mono) }
 td[data-label=Note] { overflow-wrap:anywhere }
 td:has(.leg,form,.pay) { max-width:none }
 td b { font-weight:550 }
@@ -208,8 +208,8 @@ dialog h2 { margin:5px 0 12px 32px; overflow-wrap:anywhere }
   .amount strong { font-size:clamp(28px,8vw,36px) }
 }
 @media(max-width:700px) {
-  nav { gap:0; justify-content:space-between }
-  nav :is(button,a) { font-size:13px; gap:4px; padding:0 }
+  .views { gap:0; justify-content:space-between }
+  .views button { font-size:13px; gap:4px; padding:0 }
 }
 @media(max-width:540px) {
   .mono { font-size:12px }
@@ -234,8 +234,6 @@ dialog h2 { margin:5px 0 12px 32px; overflow-wrap:anywhere }
 }
 
 @media(max-width:530px) {
-  nav:has([data-view]) { display:grid; grid-template-columns:repeat(6,1fr); gap:0 }
-  nav :is(button,a) { height:44px; justify-content:center; grid-column:span 2 }
   #wallet { gap:6px 12px }
   #wallet label { flex-basis:100% }
 }
@@ -364,3 +362,12 @@ a.mono .icon { width:14px; height:14px; vertical-align:middle }
   .allocation-key { font-size:12px; gap:4px 10px }
   #estimate label,#estimate input { width:100% }
 }
+
+.page-head { padding:26px 0 0 }
+.page-head p { color:var(--muted); margin-top:4px }
+.views { margin-top:8px; border-bottom:1px solid var(--line) }
+.views button { height:48px }
+#title { font-size:22px; letter-spacing:-.03em; font-weight:650 }
+.page-head .network { float:right }
+main.wrap { width:min(90%,1520px) }
+.page-head .network-name { display:none }

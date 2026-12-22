@@ -1,4 +1,6 @@
 export const escape = value => String(value ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+export const load = (name, fallback) => { try { return JSON.parse(localStorage.getItem(name)) ?? fallback; } catch { return fallback; } };
+export const saved = () => load('billet.agreements', []);
 export const short = value => value.slice(0, 6) + '…' + value.slice(-7);
 export const remaining = i => BigInt(i.amount_due) - BigInt(i.paid);
 
@@ -6,26 +8,25 @@ export const remaining = i => BigInt(i.amount_due) - BigInt(i.paid);
 // https://developers.circle.com/stablecoins/usdc-contract-addresses
 export const testnet = 'Test SDF Network ; September 2015';
 const circleTestnet = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+const asset = name => new URL(name + '.svg', import.meta.url).pathname;
 export function assetLabel({ symbol, assetIssuer, networkPassphrase }) {
   const native = symbol === 'XLM' && assetIssuer === null && networkPassphrase === testnet;
   const circle = symbol === 'USDC' && assetIssuer === circleTestnet && networkPassphrase === testnet;
   const mark = native ? 'stellar' : circle ? 'usdc' : 'issued';
   const label = networkPassphrase === testnet ? 'Test ' + symbol : symbol;
-  return `<span class="asset"><img src="/${mark}.svg" width="32" height="32" alt="">${escape(label)}</span>`;
+  return `<span class="asset"><img src="${asset(mark)}" width="32" height="32" alt="">${escape(label)}</span>`;
 }
 
-// Keep the network identity visible in both the live ledger and the offline replay.
-export function networkHeader(local = false) {
-  const network = local ? 'Soroban' : 'Testnet';
+export function networkHeader() {
+  const network = 'Testnet';
   document.querySelector('.network').innerHTML = `
     <button class="network-name" popovertarget="credits" aria-label="Stellar ${network} network information">
-      <img src="/stellar.svg" width="32" height="32" alt="">
+      <img src="stellar.svg" width="32" height="32" alt="">
       <span>Stellar <b>${network}</b></span>
     </button>
     <span id="replay" hidden>Read-only replay</span>
     <div id="credits" popover>
       <strong>Stellar ${network}</strong>
-      ${local ? '<p>This local run used the compiled contract with simulated account authorization and signed invoices. No transactions were sent.</p>' : ''}
       <p>Only test assets are used. This is independent software, not affiliated with, sponsored or endorsed by the Stellar Development Foundation.</p>
       <p>“Stellar” is a trademark of the Stellar Development Foundation. All rights reserved.</p>
       <button popovertarget="credits" popovertargetaction="hide">Close</button>
@@ -46,7 +47,7 @@ export function decimal(raw) {
 // Without a passphrase wallets may default to Mainnet. Never request an open-ended amount.
 export function paymentRequest(row, state) {
   const due = remaining(row);
-  if (state.readOnly || row.bonus || row.pending || due <= 0n || state.networkPassphrase !== testnet) return '';
+  if (state.readOnly || row.pending || due <= 0n || state.networkPassphrase !== testnet) return '';
   return 'web+stellar:pay?destination=' + row.w_address + '&amount=' + decimal(due) +
     (state.assetIssuer ? '&asset_code=' + encodeURIComponent(state.symbol) + '&asset_issuer=' + state.assetIssuer : '') +
     '&network_passphrase=' + encodeURIComponent(state.networkPassphrase);

@@ -1,0 +1,277 @@
+// Everything Billet reads from or writes to Stellar Testnet. The browser loads
+// the SDK bundle as a script. Node scripts and tests import the same version.
+const sdk = globalThis.StellarSdk ?? await import('@stellar/stellar-sdk');
+const { Address, Asset, Contract, Keypair, Operation, StrKey, TransactionBuilder, nativeToScVal, scValToNative, xdr } = sdk;
+export { sdk };
+
+export const passphrase = 'Test SDF Network ; September 2015';
+// https://developers.circle.com/stablecoins/usdc-contract-addresses
+export const circleIssuer = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+export const usdc = issuer => new Asset('USDC', issuer);
+export const tokenOf = issuer => usdc(issuer).contractId(passphrase);
+export const server = new sdk.rpc.Server('https://soroban-testnet.stellar.org', { timeout:15000 });
+export const unit = 10_000_000n;
+
+const wait = ms => new Promise(done => setTimeout(done, ms));
+const hex = bytes => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+const unhex = text => Uint8Array.from(text.match(/../g), b => parseInt(b, 16));
+export const sha256 = bytes => hex(sdk.hash(bytes));
+const base64 = bytes => btoa(String.fromCharCode(...bytes));
+const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+const address = id => new Address(id).toScVal();
+const i128 = value => nativeToScVal(BigInt(value), { type:'i128' });
+const u64 = value => nativeToScVal(BigInt(value), { type:'u64' });
+const struct = fields => xdr.ScVal.scvMap(Object.entries(fields).map(([name, val]) =>
+  new xdr.ScMapEntry({ key:nativeToScVal(name, { type:'symbol' }), val })));
+
+export class ChainError extends Error {}
+export class BusyError extends ChainError {}
+// Sent, but nobody knows yet whether it went through.
+export class UnsureError extends ChainError {}
+const busy = 'Stellar Testnet is busy or out of reach. Try again in a moment.';
+const unsure = 'Stellar stopped answering before confirming this, so it may still go through.';
+const reasons = {
+  2:'This wallet can’t pay this invoice.', 3:'This invoice is already paid.', 4:'The deadline has passed, so this agreement no longer takes payments.',
+  5:'The deadline hasn’t passed yet.', 8:'This sale was already refunded or doesn’t exist.',
+  10:'There isn’t enough USDC in the wallet.', 11:'The USDC issuer has frozen this wallet.', 13:'This wallet can’t receive this USDC yet. Add USDC to the wallet first.',
+};
+function explain(error) {
+  if (error instanceof ChainError) return error;
+  const text = String(error?.message ?? error);
+  const code = /Error\(Contract, #(\d+)\)/.exec(text)?.[1];
+  const reason = reasons[code] ?? (/Error\(Auth|InvalidAction/.test(text) ? 'The contract refused this. Check that the link and wallet belong to this agreement.' : null);
+  return reason ? new ChainError(reason, { cause:error }) : new BusyError(busy, { cause:error });
+}
+
+// Reads and signed envelopes are safe to repeat. Stellar accepts an envelope only once.
+async function again(request) {
+  const started = Date.now();
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const result = await request();
+      if (result?.status !== 'TRY_AGAIN_LATER' || attempt === 3) return result;
+    } catch (error) {
+      const text = String(error?.message ?? error);
+      if (attempt === 3 || Date.now() - started > 14000 || /Error\(|not found/i.test(text)) throw error;
+    }
+    await wait(700 * 2 ** attempt);
+  }
+}
+
+// A wallet is { address, sign }. `sign` returns the signed transaction.
+export const localWallet = secret => {
+  const key = Keypair.fromSecret(secret);
+  return { address:key.publicKey(), sign:async tx => { tx.sign(key); return tx; } };
+};
+
+// `keep` receives the signed transaction before it is sent, so an unknown result can be checked later.
+export async function submit(wallet, operations, others = [], keep = () => {}) {
+  let signed;
+  try {
+    const list = [operations].flat();
+    const { entries } = await again(() => server.getLedgerEntries(accountKey(wallet.address)));
+    if (!entries.length) throw new ChainError('This wallet isn’t active on Stellar Testnet yet.');
+    const builder = new TransactionBuilder(new sdk.Account(wallet.address, String(entries[0].val.value.seqNum)),
+      { fee:'10000', networkPassphrase:passphrase });
+    for (const op of list) builder.addOperation(op);
+    let tx = builder.setTimeout(180).build();
+    if (tx.operations[0].type === 'invokeHostFunction') tx = await again(() => server.prepareTransaction(tx));
+    for (const other of others) await other.sign(tx);
+    tx = await wallet.sign(tx);
+    signed = { envelope:tx.toXDR(), hash:hex(tx.hash()), until:Number(tx.timeBounds.maxTime) };
+  } catch (error) { throw explain(error); }
+  keep(signed);
+  return confirm(signed, true);
+}
+
+// Send a signed transaction, or send the same one again, and wait for its result.
+// Stellar runs it at most once, so this can't pay twice.
+export async function confirm({ envelope, hash, until }, first = false) {
+  try {
+    let sends = 0;
+    const sent = await again(() => { sends++; return server.sendTransaction(TransactionBuilder.fromXDR(envelope, passphrase)); });
+    // After a lost reply, a refusal can just mean that the first copy went through.
+    if (first && sends === 1 && sent.status === 'ERROR') {
+      const type = sent.errorResult?.result?.type;
+      throw new ChainError(type === 'txInsufficientBalance' ? 'This wallet needs more Test XLM for network fees.' :
+        `Stellar refused this transaction (${type}). No money moved. Refresh the page and try again.`, { cause:type });
+    }
+    for (let i = 0; i < 90; i++) {
+      const result = await again(() => server.getTransaction(hash));
+      if (result.status === 'SUCCESS') return { ...result, hash };
+      if (result.status === 'FAILED') throw new ChainError('Stellar rejected this transaction, so no money moved. Try again.', { cause:result });
+      if (Number(result.latestLedgerCloseTime) > until) {
+        throw new ChainError(Number(result.oldestLedgerCloseTime) < until - 180 ? 'That transaction never reached Stellar, so no money moved. You can try again.' :
+          'That transaction is too old to look up. Check the sales below before you try again.');
+      }
+      await wait(1000);
+    }
+  } catch (error) {
+    if (error instanceof ChainError) throw error;
+    throw new UnsureError(unsure, { cause:error });
+  }
+  throw new UnsureError(unsure);
+}
+
+export async function friendbot(id) {
+  const started = Date.now();
+  let problem;
+  for (let attempt = 0; attempt < 4 && Date.now() - started < 30000; attempt++) {
+    if (attempt) await wait(1500 * attempt);
+    try {
+      const response = await fetch('https://friendbot.stellar.org/?addr=' + id, { signal:AbortSignal.timeout(20000) });
+      problem = null;
+      // A lost reply may still have funded the account, so ask the ledger.
+      for (let i = 0; i < (response.ok ? 15 : 1); i++) {
+        if ((await wallets([id]))[0].active) return;
+        await wait(1000);
+      }
+    } catch (error) { problem = error instanceof ChainError ? error : null; }
+  }
+  throw problem ?? new ChainError('Stellar’s free Testnet faucet is busy. Wait a minute, then try again.');
+}
+
+const accountKey = id => xdr.LedgerKey.account(new xdr.LedgerKeyAccount({ accountId:Keypair.fromPublicKey(id).xdrAccountId() }));
+const lineKey = (id, asset) => xdr.LedgerKey.trustline(new xdr.LedgerKeyTrustLine({
+  accountId:Keypair.fromPublicKey(id).xdrAccountId(), asset:asset.toTrustLineXdrObject() }));
+
+// Whether each account exists and what it holds. `usdc` is null until it can receive the asset.
+export async function wallets(ids, asset) {
+  try {
+    return await Promise.all(ids.map(async id => {
+      const { entries } = await again(() => server.getLedgerEntries(accountKey(id), ...asset ? [lineKey(id, asset)] : []));
+      const line = entries.find(e => e.val.type === 'trustline')?.val.value;
+      return { active:entries.some(e => e.val.type === 'account'), usdc:line ? line.balance : null };
+    }));
+  } catch (error) { throw explain(error); }
+}
+
+// The approval binds the network, agreement, invoice number, payer (or anyone), amount and deadline.
+function approvalBytes({ id, deadline }, { invoice, amount, payer }) {
+  return xdr.ScVal.scvVec([
+    nativeToScVal('billet_v2', { type:'symbol' }), xdr.ScVal.scvBytes(sdk.hash(new TextEncoder().encode(passphrase))),
+    address(id), u64(invoice), payer ? address(payer) : xdr.ScVal.scvVoid(), i128(amount), u64(deadline),
+  ]).toXdr();
+}
+export const approve = (secret, deal, bill) => ({ ...bill, signature:base64(Keypair.fromSecret(secret).sign(approvalBytes(deal, bill))) });
+export function approved(signer, deal, bill) {
+  try { return Keypair.fromPublicKey(signer).verify(approvalBytes(deal, bill), bytes(bill.signature)); }
+  catch { return false; }
+}
+
+export const operations = {
+  deploy: (seller, { signer, partner, token, levels, deadline, wasmHash }) => Operation.createCustomContract({
+    address:new Address(seller), wasmHash:unhex(wasmHash),
+    constructorArgs:[address(seller), xdr.ScVal.scvBytes(StrKey.decodeEd25519PublicKey(signer)), address(partner), address(token),
+      xdr.ScVal.scvVec(levels.map(({ min, bps }) => struct({ bps:nativeToScVal(Number(bps), { type:'u32' }), min:i128(min) }))), u64(deadline)],
+  }),
+  pay: (id, payer, { invoice, amount, payer:only, signature }) => new Contract(id).call('pay', address(payer),
+    address(sdk.encodeMuxedContractAddress(id, String(invoice))), i128(amount), xdr.ScVal.scvBool(Boolean(only)), xdr.ScVal.scvBytes(bytes(signature))),
+  refund: (id, invoice) => new Contract(id).call('refund', u64(invoice)),
+  settle: id => new Contract(id).call('settle'),
+  claim: (id, payee) => new Contract(id).call('claim', address(payee)),
+  setSigner: (id, signer) => new Contract(id).call('set_signer', xdr.ScVal.scvBytes(StrKey.decodeEd25519PublicKey(signer))),
+  trust: asset => Operation.changeTrust({ asset }),
+};
+
+// Contract code is shared. Only the first agreement after a Testnet reset has to upload it.
+export async function ensureCode(wallet, wasm, note = () => {}) {
+  const wasmHash = sha256(wasm);
+  const key = xdr.LedgerKey.contractCode(new xdr.LedgerKeyContractCode({ hash:new xdr.Hash(unhex(wasmHash)) }));
+  const { entries, latestLedger } = await again(() => server.getLedgerEntries(key)).catch(error => { throw explain(error); });
+  if (!(entries[0]?.liveUntilLedgerSeq > latestLedger + 1000)) {
+    note();
+    await submit(wallet, Operation.uploadContractWasm({ wasm }));
+  }
+  return wasmHash;
+}
+
+export const native = raw => scValToNative(typeof raw === 'string' ? xdr.ScVal.fromXdr(raw, 'base64') : raw);
+// Contract values with plain field types: numbers for time, a G address for the approval key.
+export const readStatus = s => ({ ...s, signer:StrKey.encodeEd25519PublicKey(s.signer), deadline:Number(s.deadline), last_invoice:Number(s.last_invoice) });
+const storageKey = (...parts) => xdr.ScVal.scvVec([nativeToScVal(parts[0], { type:'symbol' }), ...parts.slice(1).map(u64)]);
+const recordKey = (id, n) => xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({ contract:new Address(id).toScAddress(),
+  key:storageKey('Sale', n), durability:xdr.ContractDataDurability.persistent }));
+
+// Read the agreement straight from the contract's storage. The code must be
+// Billet's own, so a look-alike contract can't pass for an agreement.
+export async function readAgreement(id, wasmHash, full = true) {
+  if (!StrKey.isValidContract(id ?? '')) throw new ChainError('This agreement link is incomplete. Ask for the full link.');
+  try {
+    const { entries } = await again(() => server.getLedgerEntries(new Contract(id).getFootprint()));
+    const instance = entries[0]?.val.contractData.val.instance;
+    if (!instance) throw new ChainError('No agreement here. Stellar resets Testnet now and then, which clears old agreements.');
+    const code = instance.executable.wasmHash?.value;
+    if (!code || hex(code) !== wasmHash) throw new ChainError('This contract isn’t the Billet version used by this site, so its numbers can’t be trusted here.');
+    const status = readStatus(scValToNative(instance.storage.find(({ key }) => scValToNative(key)[0] === 'Status').val));
+    if (!full) return { id, status };
+    const [token, sales] = await Promise.all([readToken(status.token), readSales(id, status.last_invoice)]);
+    return { id, status, token, sales };
+  } catch (error) { throw explain(error); }
+}
+
+async function readToken(id) {
+  const { entries } = await again(() => server.getLedgerEntries(new Contract(id).getFootprint()));
+  const instance = entries[0]?.val.contractData.val.instance;
+  const name = instance?.storage?.map(({ key, val }) => [scValToNative(key), val]).find(([key]) => key === 'METADATA');
+  const [code, issuer] = name ? scValToNative(name[1]).name.split(':') : [];
+  // Only a genuine Stellar asset has this address, whatever the contract calls itself.
+  if (!issuer || new Asset(code, issuer).contractId(passphrase) !== id) throw new ChainError('This agreement uses a token Billet doesn’t know.');
+  return { symbol:code, assetIssuer:issuer, networkPassphrase:passphrase };
+}
+
+// walks every invoice number. Page through it if an agreement ever has thousands.
+async function readSales(id, last) {
+  const chunks = Array.from({ length:Math.ceil(Math.min(last, 10000) / 200) }, (_, c) =>
+    Array.from({ length:Math.min(200, last - c * 200) }, (_, i) => c * 200 + i + 1));
+  const pages = await Promise.all(chunks.map(ns => again(() => server.getLedgerEntries(...ns.map(n => recordKey(id, n))))));
+  return pages.flatMap(({ entries }) => entries.map(({ val }) => ({ ...scValToNative(val.contractData.val),
+    invoice:Number(scValToNative(val.contractData.key)[1]) }))).map(s => ({ ...s, at:Number(s.at) }))
+    .sort((a, b) => a.at - b.at || a.invoice - b.invoice);
+}
+
+// Transaction links for the last week or so. The contract itself keeps everything else.
+export async function readLinks(id, since) {
+  const { latestLedger, oldestLedger, latestLedgerCloseTime } = await again(() => server.getHealth());
+  const back = Math.ceil((Number(latestLedgerCloseTime) - since) / 4) + 20;
+  const links = { sales:{}, refunds:{}, closed:null };
+  let position = { startLedger:Math.max(oldestLedger + 20, latestLedger - Math.max(20, back)) };
+  for (let page = 0; page < 30; page++) {
+    const { events, cursor } = await again(() => server.getEvents({ ...position, limit:200, filters:[{ type:'contract', contractIds:[id] }] }));
+    for (const { topic, txHash } of events) {
+      const [name, invoice] = topic.map(native);
+      if (name === 'sale') links.sales[invoice] = txHash;
+      if (name === 'refund') links.refunds[invoice] = txHash;
+      if (name === 'closed') links.closed = txHash;
+    }
+    // The cursor holds the ledger in its upper 32 bits.
+    if (!cursor || Number(BigInt(cursor.split('-')[0]) >> 32n) >= latestLedger - 1) break;
+    position = { cursor };
+  }
+  return links;
+}
+
+// One faucet call funds the rest of the cast in a single transaction. All keys are throwaway Testnet keys.
+export async function openTrial({ levels, deadline, wasm }, step, keep) {
+  const [seller, partner, customer, issuer, signer] = Array.from({ length:5 }, () => Keypair.random());
+  const by = key => localWallet(key.secret());
+  const asset = usdc(issuer.publicKey()), token = asset.contractId(passphrase);
+  const cast = { seller:seller.publicKey(), partner:partner.publicKey(), customer:customer.publicKey(), signer:signer.publicKey() };
+  keep([seller, partner, customer, signer]);
+  step(0);
+  await friendbot(cast.seller);
+  step(1);
+  const float = String((levels.at(-1).min * 10n > 10000n * unit ? levels.at(-1).min * 10n : 10000n * unit) / unit);
+  await submit(by(seller), [
+    ...[partner, customer, issuer].map(key => Operation.createAccount({ destination:key.publicKey(), startingBalance:'500' })),
+    ...[seller, partner, customer].map(key => Operation.changeTrust({ asset, source:key.publicKey() })),
+    ...[seller, customer].map(key => Operation.payment({ destination:key.publicKey(), asset, amount:float, source:issuer.publicKey() })),
+  ], [partner, customer, issuer].map(by));
+  step(2);
+  const [deployed] = await Promise.all([
+    ensureCode(by(seller), wasm).then(wasmHash => submit(by(seller),
+      operations.deploy(cast.seller, { ...cast, token, levels, deadline, wasmHash }))),
+    submit(by(issuer), Operation.createStellarAssetContract({ asset })),
+  ]);
+  return { id:native(deployed.returnValue), hash:deployed.hash, ...cast };
+}

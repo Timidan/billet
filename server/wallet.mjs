@@ -1,44 +1,5 @@
-import { Asset, Keypair, Networks, Operation, StrKey, TransactionBuilder, encodeMuxedContractAddress, nativeToScVal, scValToNative, xdr } from '@stellar/stellar-sdk';
-import { approvalBytes, contractEvents, paymentOperation } from './agreement-xdr.mjs';
+import { Asset, Keypair, Networks, Operation, StrKey, TransactionBuilder, xdr } from '@stellar/stellar-sdk';
 import { broadcast, deposit, pendingPayment, prepare, sendPayment, server } from './testnet.mjs';
-
-export function bonusAddress(deal) {
-  return encodeMuxedContractAddress(deal.treasury, deal.invoice);
-}
-
-// A plain transfer to the same W address must never qualify as an approved sale.
-export async function bonusInvoice(deal, token) {
-  const { treasury, invoice, amount, payer, publisher, deadline, signature, startLedger } = deal;
-  if (deal.token !== token || !Keypair.fromPublicKey(publisher).verify(
-    approvalBytes(deal, invoice, payer, amount), Buffer.from(signature, 'base64'))) {
-    throw new Error('The bonus approval does not match this ledger.');
-  }
-  // Only one eligible event can exist for this invoice, even on a busy agreement.
-  const topics = [[nativeToScVal('eligible', { type:'symbol' }).toXdr('base64'),
-    nativeToScVal(BigInt(invoice), { type:'u64' }).toXdr('base64'), '*']];
-  const { events } = await server.getEvents({ startLedger, filters:[{ type:'contract', contractIds:[treasury], topics }] });
-  const payment = events.find(e => {
-    const [name, id, sender] = e.topic.map(t => scValToNative(t));
-    return e.contractId.toString() === treasury && name === 'eligible' && id === BigInt(invoice) &&
-      sender === payer && scValToNative(e.value) === BigInt(amount);
-  });
-  let partnerPaid;
-  if (payment) {
-    const decode = raw => scValToNative(xdr.ScVal.fromXdr(raw, 'base64'));
-    const tx = await server.getTransaction(payment.txHash);
-    const transfers = contractEvents(tx).filter(e => e.contractId === token && decode(e.topic[0]) === 'transfer');
-    const credit = transfers.find(e => decode(e.topic[1]) === payer && decode(e.topic[2]) === treasury);
-    const value = credit && decode(credit.value);
-    if (value?.to_muxed_id !== BigInt(invoice) || value.amount !== BigInt(amount)) {
-      throw new Error('Missing invoice transfer for the approved payment.');
-    }
-    const payout = transfers.find(e => decode(e.topic[1]) === treasury && decode(e.topic[2]) === deal.partner);
-    if (payout) partnerPaid = String(decode(payout.value));
-  }
-  return { ref:'BONUS-' + invoice, w_address:bonusAddress(deal), bonus:true, payer, deadline, partnerPaid,
-    amount_due:amount, paid:payment ? amount : '0', status:payment ? 'PAID' : 'OPEN',
-    payments:payment ? [{tx_hash:payment.txHash, ledger:payment.ledger, amount, status:'MATCHED'}] : [] };
-}
 
 // Only the default demo's disposable issuer qualifies for free test tokens.
 export function demoAsset(config) {
@@ -77,9 +38,6 @@ export function walletCheckout(db, config, readInvoice, topUp) {
       throw new Error('This balance changed. Refresh the invoice before signing.');
     }
     if (bill.pending) throw new Error('Payment pending. Wait for the receipt before retrying.');
-    if (bill.bonus && (bill.payer !== payer || bill.deadline <= Date.now() / 1000)) {
-      throw new Error('This bonus invoice requires the approved payer before the deadline.');
-    }
     for (const [hash, offer] of offers) if (offer.expiry <= Date.now() / 1000) offers.delete(hash);
     if (path === '/api/wallet/prepare' || path === '/api/wallet/setup') {
       const due = BigInt(bill.amount_due) - BigInt(bill.paid);
@@ -92,7 +50,7 @@ export function walletCheckout(db, config, readInvoice, topUp) {
       }
       if (setup === 'activate' || setup === 'fund') return {setup, amount:missing?.toString()};
       const op = setup === 'trust' ? Operation.changeTrust({asset}) :
-        bill.bonus ? paymentOperation(config.bonus, payer, config.bonus) : deposit(config, payer, destination, due);
+        deposit(config, payer, destination, due);
       let tx;
       // First-time wallet setup can take longer than an invoice quote.
       try { tx = setup === 'trust' ? await prepare(payer, op, true, 30 * 60) : await prepare(payer, op); }

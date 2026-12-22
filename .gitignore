@@ -18,3 +18,5 @@ NOTES.md
 /.codegraph/
 /scripts/probe.mjs
 *.payer
+/dist/
+/review/

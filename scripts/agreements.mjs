@@ -1,124 +1,110 @@
+// Record a fresh set of agreements on Stellar Testnet with throwaway accounts.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import {
-  Address, Asset, Contract, Keypair, Networks, Operation, encodeMuxedContractAddress,
-  nativeToScVal, scValToNative, xdr,
-} from '@stellar/stellar-sdk';
-import { approvalBytes, contractEvents, paymentOperation } from '../server/agreement-xdr.mjs';
-import { isMain } from '../server/main.mjs';
-import { address, balance, deposit, explorer, server, simulate, submit } from '../server/testnet.mjs';
-import { fund } from './demo.mjs';
+import { Address, Keypair, Operation, StrKey, encodeMuxedContractAddress, nativeToScVal, Contract, xdr } from '@stellar/stellar-sdk';
+import { approve, ensureCode, friendbot, localWallet, native, operations, passphrase, server, submit, tokenOf, unit, usdc } from '../web/chain.js';
+import { replayAgreements, wasm } from '../server/agreements.mjs';
 
-const units = dollars => BigInt(dollars) * 10_000_000n;
-const i128 = amount => nativeToScVal(BigInt(amount), { type: 'i128' });
-const ledgerTime = async () => Number((await server.getLatestLedger()).closeTime);
+const file = process.argv[2] ?? 'data/agreement-run.json';
+assert(!existsSync(file), 'Choose a new filename to keep the previous run');
+mkdirSync(dirname(file), { recursive:true });
 
-// Only the public invoice travels from the publisher to the payer.
-export function approveInvoice(publisher, deal, invoice, payer, amount) {
-  const sig = publisher.sign(approvalBytes(deal, invoice, payer, amount));
-  return { invoice: String(invoice), amount: String(amount), signature: Buffer.from(sig).toString('base64') };
+const keys = {}, by = {};
+for (const role of ['seller', 'signer', 'partner', 'latePartner', 'payer', 'issuer']) {
+  keys[role] = Keypair.random();
+  by[role] = localWallet(keys[role].secret());
+}
+const id = role => keys[role].publicKey();
+const asset = usdc(id('issuer')), token = tokenOf(id('issuer'));
+await friendbot(id('seller'));
+await submit(by.seller, [
+  ...['partner', 'latePartner', 'payer', 'issuer'].map(role => Operation.createAccount({ destination:id(role), startingBalance:'500' })),
+  ...['seller', 'partner', 'payer'].map(role => Operation.changeTrust({ asset, source:id(role) })),
+  ...['seller', 'payer'].map(role => Operation.payment({ destination:id(role), asset, amount:'20000', source:id('issuer') })),
+], ['partner', 'payer', 'issuer'].map(role => by[role]));
+await submit(by.issuer, Operation.createStellarAssetContract({ asset }));
+const proof = { network:passphrase, issuer:id('issuer'), token, seller:id('seller'), signer:id('signer'),
+  wasmHash:await ensureCode(by.seller, wasm), deals:[] };
+const now = async () => Number((await server.getLatestLedger()).closeTime);
+
+function contractEvents(tx) {
+  let events = tx.events.contractEventsXdr.flat();
+  if (!events.length) events = tx.resultMetaXdr.value.operations.flatMap(op => op.events ?? []);
+  return events.filter(e => e.type.value === xdr.ContractEventType.contract.value && e.contractId)
+    .map(e => ({ contractId:StrKey.encodeContract(e.contractId.value),
+      topic:e.body.v0.topics.map(t => t.toXdr('base64')), value:e.body.v0.data.toXdr('base64') }));
 }
 
-export { paymentOperation };
-
-export function deployAgreement(run, key, target, deadline) {
-  return Operation.createCustomContract({
-    address: new Address(run.publisher), wasmHash: Buffer.from(run.wasmHash, 'hex'),
-    constructorArgs: [xdr.ScVal.scvBytes(key.rawPublicKey()), address(run.partner),
-      address(run.token), i128(target), nativeToScVal(BigInt(deadline), { type: 'u64' })],
-  });
+async function open(name, levels, seconds = 30 * 86400, partner = 'partner') {
+  const terms = { levels:levels.map(([min, percent]) => ({ min:String(BigInt(min) * unit), bps:percent * 100 })),
+    partner:id(partner), deadline:await now() + seconds };
+  const tx = await submit(by.seller, operations.deploy(id('seller'), { ...proof, ...terms }));
+  const deal = { name, id:native(tx.returnValue), ...terms, deployment:tx.hash, steps:[] };
+  proof.deals.push(deal);
+  console.log(name, deal.id);
+  const record = (tx, step) => {
+    deal.steps.push({ ...step, amount:String(step.amount), hash:tx.hash, ledger:tx.ledger, at:Number(tx.createdAt), events:contractEvents(tx) });
+    console.log(' ', step.kind, step.invoice ?? '', Number(step.amount) / 1e7);
+  };
+  return {
+    deal,
+    async sale(invoice, amount, payer = 'payer', only = false) {
+      const bill = approve(keys.signer.secret(), deal, { invoice, amount:BigInt(amount) * unit, payer:only ? id(payer) : null });
+      const tx = await submit(by[payer], operations.pay(deal.id, id(payer), bill));
+      record(tx, { kind:'sale', invoice, amount:bill.amount, payer:id(payer), only, signature:bill.signature });
+    },
+    async refund(invoice) {
+      const sale = deal.steps.find(s => s.kind === 'sale' && s.invoice === invoice);
+      record(await submit(by.seller, operations.refund(deal.id, invoice)), { kind:'refund', invoice, amount:sale.amount, payer:sale.payer });
+    },
+    // The right address and amount, but no approval.
+    async direct(invoice, amount) {
+      const tx = await submit(by.payer, new Contract(token).call('transfer', new Address(id('payer')).toScVal(),
+        new Address(encodeMuxedContractAddress(deal.id, String(invoice))).toScVal(), nativeToScVal(BigInt(amount) * unit, { type:'i128' })));
+      record(tx, { kind:'direct', invoice, amount:BigInt(amount) * unit, payer:id('payer') });
+    },
+    async close(amount) {
+      while (await now() < deal.deadline) await wait(3000);
+      record(await submit(by.payer, operations.settle(deal.id)), { kind:'close', amount:BigInt(amount) * unit });
+    },
+    async claim(amount) {
+      record(await submit(by[partner], operations.claim(deal.id, id(partner))), { kind:'claim', amount:BigInt(amount) * unit, payer:id(partner) });
+    },
+  };
 }
 
-async function run(file) {
-  assert(!existsSync(file), 'Choose a new proof filename to preserve the previous run');
-  mkdirSync(dirname(file), { recursive: true });
-  const path = 'contracts/retro/prebuilt/retro.wasm';
-  const wasm = readFileSync(path);
-  const wasmHash = createHash('sha256').update(wasm).digest('hex');
-  assert.equal(wasmHash, readFileSync(path + '.sha256', 'utf8').split(/\s/)[0], 'Retro WASM checksum mismatch');
-  assert.equal((await server.getNetwork()).passphrase, Networks.TESTNET);
-  const run = { network: Networks.TESTNET, wasmHash, deals: [] };
-  const keys = {};
-  for (const role of ['issuer', 'publisher', 'partner', 'payer']) {
-    keys[role] = Keypair.random();
-    run[role] = keys[role].publicKey();
-    await fund(run[role]);
-    console.log('Funded Testnet', role, run[role]);
-  }
-  const asset = new Asset('USDC', run.issuer);
-  run.token = asset.contractId(run.network);
-  await submit(keys.issuer, Operation.createStellarAssetContract({ asset }));
-  for (const role of ['publisher', 'partner', 'payer']) {
-    await submit(keys[role], Operation.changeTrust({ asset }), true);
-  }
-  await submit(keys.issuer, Operation.payment({ destination: run.payer, asset, amount: '2000' }), true);
-  await submit(keys.publisher, Operation.uploadContractWasm({ wasm }));
+const twoLevels = [[0, 10], [1000, 20]];
+const bonus = await open('bonus', twoLevels);
+await bonus.sale(1, 990);
+await bonus.sale(2, 10, 'payer', true);
 
-  async function deploy(seconds) {
-    const deadline = await ledgerTime() + seconds;
-    const target = String(units(1000));
-    const tx = await submit(keys.publisher, deployAgreement(run, keys.publisher, target, deadline));
-    const deal = { treasury: scValToNative(tx.returnValue), deadline, target, deployment: tx.txHash, steps: [] };
-    console.log('Deployed', deal.treasury, explorer(tx.txHash));
-    run.deals.push(deal);
-    return deal;
-  }
+const missed = await open('missed', twoLevels, 60);
+await missed.sale(1, 990);
+await missed.direct(2, 10);
+await missed.close(91);
 
-  // These two contracts share recipients. Check their combined SAC balances
-  // independently from the contractual entitlement reported by each treasury.
-  const paid = new Map();
-  async function record(deal, tx, input, publisher, partner, reserve) {
-    const { treasury, deadline } = deal;
-    const at = Number(tx.createdAt);
-    assert(input.kind === 'expiry' ? at >= deadline : at < deadline, 'Unexpected ledger time');
-    const events = contractEvents(tx);
-    assert(events.length, 'Missing contract events');
-    deal.steps.push({ ...input, hash: tx.txHash, ledger: tx.ledger, at, events });
-    console.log(input.kind, input.invoice || '', explorer(tx.txHash));
-    const [status, held, pub, dist] = await Promise.all([simulate(run.payer, treasury, 'status'),
-      balance(run, treasury), balance(run, run.publisher), balance(run, run.partner)]);
-    assert.deepEqual(status, { publisher: run.publisher, partner: run.partner, token: run.token,
-      deadline: BigInt(deadline), target: BigInt(deal.target), expired: input.kind === 'expiry',
-      volume: units(publisher + partner + reserve), publisher_due: units(publisher), partner_due: units(partner),
-      reserve: units(reserve), publisher_owed: 0n, partner_owed: 0n });
-    paid.set(treasury, [publisher, partner]);
-    const sum = i => units([...paid.values()].reduce((n, pair) => n + pair[i], 0));
-    const surplus = deal.steps.filter(s => s.kind === 'direct').reduce((n, s) => n + BigInt(s.amount), 0n);
-    assert.deepEqual([pub, dist, held], [sum(0), sum(1), units(reserve) + surplus]);
-  }
+const refunded = await open('refund', twoLevels);
+await refunded.sale(1, 990);
+await refunded.sale(2, 10);
+await refunded.refund(1);
+await refunded.sale(3, 990);
+await refunded.sale(4, 100);
 
-  const approve = (deal, id, dollars) => approveInvoice(keys.publisher, deal, id, run.payer, units(dollars));
-  async function pay(deal, invoice, ...expected) {
-    const tx = await submit(keys.payer, paymentOperation(deal, run.payer, invoice));
-    await record(deal, tx, { kind: 'payment', ...invoice }, ...expected);
-  }
+const card = await open('card', twoLevels);
+await card.sale(1, 990, 'seller');
+await card.sale(2, 10);
 
-  const reached = await deploy(900);
-  const late = approve(reached, 2, 190);
-  await pay(reached, approve(reached, 1, 800), 720, 80, 0);
-  const missed = await deploy(100);
-  await pay(missed, approve(missed, 1, 800), 720, 80, 0);
-  await pay(missed, approve(missed, 2, 190), 800, 99, 91);
-  // Even the right W address and amount cannot create eligible sales by themselves.
-  const direct = await submit(keys.payer, deposit(run, run.payer,
-    encodeMuxedContractAddress(missed.treasury, '3'), units(10)));
-  await record(missed, direct, { kind: 'direct', invoice: '3', amount: String(units(10)) }, 800, 99, 91);
-  await pay(reached, late, 800, 99, 91);
-  await pay(reached, approve(reached, 3, 10), 800, 200, 0);
+// Rates published at https://pixomi.ai/affiliate-program/
+const levels = await open('levels', [[0, 20], [1000, 30], [3000, 40], [5000, 50]]);
+for (const [i, amount] of [900, 100, 1900, 100, 1900, 100].entries()) await levels.sale(i + 1, amount);
 
-  console.log('Waiting for Testnet cutoff', new Date(missed.deadline * 1000).toISOString());
-  for (let attempt = 0; await ledgerTime() < missed.deadline; attempt++) {
-    assert(attempt < 60, 'Testnet ledger did not advance to the cutoff');
-    await wait(3000);
-  }
-  const closed = await submit(keys.payer, new Contract(missed.treasury).call('settle'));
-  await record(missed, closed, { kind: 'expiry', invoice: null, amount: '0' }, 891, 99, 0);
-  assert.equal(await balance(run, run.payer), 0n);
-  writeFileSync(file, JSON.stringify(run, null, 2) + '\n', { flag: 'wx' });
-  console.log('Confirmed 101 USDC to partner on target, 91 to publisher on expiry, 10 excluded.', file);
-}
+const waiting = await open('waiting', twoLevels, 30 * 86400, 'latePartner');
+await waiting.sale(1, 1000);
+await submit(by.latePartner, operations.trust(asset));
+await waiting.claim(200);
 
-if (isMain(import.meta.url)) await run(process.argv[2] ?? 'data/agreement-run.json');
+replayAgreements(proof);
+writeFileSync(file, JSON.stringify(proof, null, 1) + '\n', { flag:'wx' });
+console.log('Recorded and checked', file);

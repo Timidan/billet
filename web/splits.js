@@ -1,7 +1,6 @@
 import { escape, short, remaining, money, decimal, networkHeader, paymentRequest, qrSvg, assetLabel, testnet, walletReply, connectWallet } from './common.js';
 const $ = selector => document.querySelector(selector);
-const agreementsPage = location.pathname === '/agreements';
-if (!agreementsPage) networkHeader();
+networkHeader();
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#${name}"/></svg>`;
 const copy = value => `<button class="quiet mono" title="${escape(value)}" data-copy="${escape(value)}" aria-label="Copy ${escape(value)}">${short(value)} ${icon('copy')}</button>`;
 const full = value => `<code>${escape(value)}</code><button class="quiet" data-copy="${escape(value)}">Copy</button>`;
@@ -24,7 +23,7 @@ let state, invoices = [], payments = [], distributions = [], view = 'invoices', 
 let walletAddress = '', watcher;
 
 async function api(route, input) {
-  const res = await fetch('/api/' + route, input === undefined ? {} : {
+  const res = await fetch('api/' + route + (input === undefined ? '.json' : ''), input === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
   });
   const data = await res.json();
@@ -97,7 +96,7 @@ function render() {
   $('#wallet').hidden = $('#wallet-note').hidden = view !== 'activity';
   $('#tools').hidden = view !== 'invoices';
   $('#audit').hidden = view !== 'unmatched';
-  document.querySelectorAll('nav button').forEach(b => b.setAttribute('aria-current', b.dataset.view === view ? 'page' : 'false'));
+  document.querySelectorAll('.views button').forEach(b => b.setAttribute('aria-current', b.dataset.view === view ? 'page' : 'false'));
   let headings, rows, cells, empty;
   if (view === 'invoices') {
     rows = filtered();
@@ -268,9 +267,8 @@ document.addEventListener('click', async event => {
   if (button.id === 'compare') compareDeposits();
   if (data.statement || button.id === 'latest') statement(data.statement).catch(err => notice(err.message, true));
   if (data.view) {
-    if (agreementsPage) return location.assign('/app?view=' + data.view);
     view = data.view; page = 0;
-    history.replaceState(null, '', view === 'invoices' ? '/app' : '/app?view=' + view);
+    history.replaceState(null, '', location.pathname + (view === 'invoices' ? '' : '?view=' + view));
     if (state) render();
   }
   if (button.id === 'more') {
@@ -352,35 +350,24 @@ $('#upload').onchange = async e => {
 };
 // Pick up external Testnet deposits without a manual click. Skips while the user is typing an assignment.
 setInterval(async () => {
-  if (agreementsPage || state?.readOnly || busy || syncing || document.visibilityState !== 'visible' || document.activeElement?.closest('#content form')) return;
+  if (state?.readOnly || busy || syncing || document.visibilityState !== 'visible' || document.activeElement?.closest('#content form')) return;
   syncing = true;
   try { await api('reconcile', {}); await load(); } catch { /* the next tick or a manual Reconcile reports errors */ }
   finally { syncing = false; }
 }, 10_000);
-if (agreementsPage) {
-  document.title = 'Agreements · Billet';
-  $('nav button').removeAttribute('aria-current');
-  $('nav a[href="/agreements"]').setAttribute('aria-current', 'page');
-  notice('Opening agreements…');
-  import('./agreements.js').then(async ({ agreements }) => {
-    agreements(await api('agreements'));
-    notice('');
-  }).catch(() => notice('Could not verify the agreement records. Check the receipt file and reload.', true));
-} else {
-  const url = new URL(location.href);
-  const tab = url.searchParams.get('view');
-  if (['unmatched', 'distributions', 'activity'].includes(tab)) view = tab;
-  load().then(() => {
-    notice('');
-    if (url.searchParams.get('compare') !== 'deposits') return;
-    url.searchParams.delete('compare');
-    history.replaceState(null, '', url);
-    if ($('#compare').hidden) return notice('No three invoices have equal payments from the same buyer yet.');
-    compareDeposits();
-  }).catch(err => notice(err.message, true));
-}
+const url = new URL(location.href);
+const tab = url.searchParams.get('view');
+if (['unmatched', 'distributions', 'activity'].includes(tab)) view = tab;
+load().then(() => {
+  notice('');
+  if (url.searchParams.get('compare') !== 'deposits') return;
+  url.searchParams.delete('compare');
+  history.replaceState(null, '', url);
+  if ($('#compare').hidden) return notice('No three invoices have equal payments from the same buyer yet.');
+  compareDeposits();
+}).catch(err => notice(err.message, true));
 
-const payerUrl = i => location.origin + '/pay/' + encodeURIComponent(i.w_address);
+const payerUrl = i => new URL('invoice.html?to=' + encodeURIComponent(i.w_address), location.href).href;
 const payerLink = i => `<a class="payer-link" target="_blank" rel="noopener" href="${payerUrl(i)}" aria-label="Payer page for ${escape(i.ref)}">Payer page ${icon('external')}</a>`;
 const invoiceLink = (id, ref) => `<button class="quiet ref" data-detail="${id}">${escape(ref)}</button>`;
 
@@ -431,7 +418,7 @@ async function statement(id) {
     ${lines('Receipts · ' + counts, ['Invoice', 'Deposit ID', 'Current assignment', 'Transaction', 'Amount'], receipts)}
     ${lines('Partner payouts', ['Recipient', 'Payment', 'Transaction', 'Amount'], payouts)}`,
     `<p>Anyone can trigger the split, including partial, unmatched and excess payments. Reassignment only changes the books. Refunds are separate.</p>
-     <a class="download primary" download href="/api/statements/${encodeURIComponent(b.event_id)}.csv">Download CSV</a>`);
+     <a class="download primary" download href="api/statements/${encodeURIComponent(b.event_id)}.csv">Download CSV</a>`);
 }
 
 // Compare only distinct invoice IDs actually present in equal transfers.

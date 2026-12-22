@@ -3,12 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Billet · Receivables</title>
-  <link rel="stylesheet" href="/identity.css">
-  <link rel="stylesheet" href="/style.css">
-  <script defer src="/qr.js"></script>
-  <script defer src="/varial.js"></script>
-  <script type="module" src="/app.js"></script>
+  <title>Fixed splits · Billet</title>
+  <link rel="icon" href="icon.svg">
+  <link rel="stylesheet" href="identity.css">
+  <link rel="stylesheet" href="splits.css">
+  <script defer src="qr.js"></script>
+  <script defer src="varial.js"></script>
+  <script type="module" src="splits.js"></script>
 </head>
 <body>
 <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -18,20 +19,27 @@
   <symbol id="refresh" viewBox="0 0 24 24"><path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 16-1M20 15a8.5 8.5 0 0 1-16 1"/></symbol>
   <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
 </svg>
-<header><div class="wrap bar">
-  <a class="brand" href="/" aria-label="Billet home">Billet</a>
+<header class="top">
+  <a class="brand" href="./" aria-label="Billet home">Billet</a>
   <nav aria-label="Main">
-    <a href="/payouts">Payouts</a>
-    <a href="/agreements">Agreements</a>
-    <button data-view="invoices" aria-current="page">Invoices</button>
-    <button data-view="unmatched">Unmatched <span id="count"></span></button>
-    <button data-view="distributions">Distributions</button>
-    <button data-view="activity">Activity</button>
+    <a href="./#how">How it works</a>
+    <a href="agreements.html">Agreements</a>
+    <a href="new.html">New agreement</a>
   </nav>
-  <div class="network"></div>
-</div></header>
+  <span class="net"><img src="stellar.svg" alt="" width="22" height="22">Stellar Testnet</span>
+</header>
 <main class="wrap">
-  <section id="agreements" aria-labelledby="agreement-title" hidden></section>
+  <div class="page-head">
+    <div class="network"></div>
+    <h1>Fixed splits</h1>
+    <p>One treasury splits every payment by the same shares, with no target or deadline.</p>
+    <nav class="views" aria-label="Fixed splits">
+      <button data-view="invoices" aria-current="page">Invoices</button>
+      <button data-view="unmatched">Unmatched <span id="count"></span></button>
+      <button data-view="distributions">Distributions</button>
+      <button data-view="activity">Activity</button>
+    </nav>
+  </div>
   <section id="treasury" hidden>
     <div class="overview">
       <div class="collection">
@@ -59,7 +67,7 @@
   </section>
   <div id="notice" role="status" aria-live="polite">Opening ledger…</div>
   <section id="ledger" hidden>
-    <div class="toolbar"><div class="heading"><h1 id="title">Invoices</h1><span id="results"></span></div>
+    <div class="toolbar"><div class="heading"><h2 id="title">Invoices</h2><span id="results"></span></div>
       <div id="tools">
         <label class="search"><svg class="icon"><use href="#search"/></svg><input id="query" aria-label="Search ledger" type="search" placeholder="Find invoice or customer"></label>
         <select id="filter" aria-label="Filter by status"><option value="">All statuses</option><option>Open</option><option>Partial</option><option>Paid</option><option>Overpaid</option></select>
@@ -78,6 +86,12 @@
     <footer><span id="range"></span><div><button id="previous">Previous</button><button id="next">Next</button></div></footer>
   </section>
 </main>
+<footer class="foot">
+  <a class="brand" href="./" aria-label="Billet home">Billet</a>
+  <a href="payouts.html">Check a past month</a>
+  <a href="splits.html">Fixed splits</a>
+  <p>Billet runs on Stellar Testnet with test money only. It is independent software, not affiliated with or endorsed by the Stellar Development Foundation. “Stellar” is a trademark of the Stellar Development Foundation. All rights reserved.</p>
+</footer>
 <dialog id="report" aria-labelledby="report-title">
   <header><h2 id="report-title"></h2><form method="dialog"><button>Close</button></form></header>
   <div class="body"></div>

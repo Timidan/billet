@@ -1,0 +1,366 @@
+import { BusyError, ChainError, UnsureError, approve, circleIssuer, confirm, friendbot, operations, readAgreement, readLinks, sdk, submit, usdc, wallets } from './chain.js';
+import { nextLevel, sell } from './commission.js';
+import { assetLabel, decimal, escape, qrSvg, short } from './common.js';
+import { examples, explorer, fmt, percent, picture, recorded, still, termsText, titleOf, tx, unit, units, when, you } from './picture.js';
+import { ask, connect, contractCode, copy, isWorking, keepDeal, keepKeys, keepPending, nextInvoice, pendingOn, run, savedDeal, secretOf, walletFor } from './session.js';
+
+const root = document.querySelector('#agreement');
+const $ = selector => root.querySelector(selector);
+const query = new URLSearchParams(location.search);
+const names = { seller:you, partner:{ seller:'The seller', partner:'You' }, reader:{ seller:'The seller', partner:'The partner' } };
+const lower = name => name[0].toLowerCase() + name.slice(1);
+
+// One page for a live agreement and for a recorded one. `view` is who is reading.
+let view, paint;
+function layout(deal, heading, controls = '') {
+  const { levels, seller, partner } = deal.status, who = names[view];
+  document.title = heading + ' · Billet';
+  root.innerHTML = `<div class="title-row"><h1>${escape(heading)}</h1><div class="views">${controls}</div></div>
+    <p class="lede">${termsText(levels, who.partner)} <span id="until"></span></p>
+    <div id="picture"></div>
+    <div class="try"><p id="story" role="status"></p><div class="row" id="act"></div></div>
+    <p id="note" role="status"></p>
+    <div id="more"></div>
+    <section><div class="title-row"><h2>Sales and payouts</h2><button class="link" id="csv">Download CSV</button></div>
+      <div class="scroll"><table><thead><tr><th scope="col">Sale</th><th scope="col">Amount</th><th scope="col">${who.partner === 'You' ? 'You got' : 'Partner got'}</th><th scope="col">Proof</th></tr></thead><tbody></tbody></table></div></section>
+    <section><h2>Check it yourself</h2><dl class="facts">
+      <dt>Contract</dt><dd><a class="num" href="${explorer('contract', deal.id)}" target="_blank" rel="noopener">${deal.id}</a></dd>
+      <dt>${who.seller}</dt><dd><a class="num" href="${explorer('account', seller)}" target="_blank" rel="noopener">${escape(seller)}</a></dd>
+      <dt>${who.partner}</dt><dd><a class="num" href="${explorer('account', partner)}" target="_blank" rel="noopener">${escape(partner)}</a></dd>
+      <dt>Money</dt><dd>${assetLabel(deal.token)} issued by <span class="num">${escape(short(deal.token.assetIssuer))}</span></dd></dl></section>`;
+  paint = picture($('#picture'), { names:who });
+}
+
+function story(title, detail = '') {
+  $('#story').replaceChildren(Object.assign(document.createElement('strong'), { textContent:title }), detail);
+}
+function next(status) {
+  const who = names[view], level = nextLevel(status.levels, status.sales);
+  if (!level) return [`${percent(status.levels.at(-1).bps)} on every sale. Every target is reached.`, `${who.partner} got ${fmt(status.partner_total)} USDC in total.`];
+  const due = level.min - status.sales;
+  const pays = sell(status.levels, status, due).partner_total - status.partner_total;
+  return [`${fmt(due)} USDC to go to ${percent(level.bps)}.`, `The sale that gets there pays ${lower(who.partner)} ${fmt(pays)} USDC.${status.held ? ` ${fmt(status.held)} is already set aside.` : ''}`];
+}
+
+function table(rows) {
+  $('tbody').innerHTML = rows.map(({ label, payer, at, amount, partner, proof, off, invoice, refundable }) => `<tr${off ? ' class="off"' : ''}>
+    <td>${label}<small>${when(at)}${payer ? ' from ' + escape(short(payer)) : ''}</small></td><td data-name="Paid">${amount === null ? '' : fmt(amount)}</td><td data-name="${view === 'partner' ? 'You got' : 'Partner got'}">${partner ? fmt(partner) : partner === 0n ? '0' : ''}</td>
+    <td>${proof}${refundable ? ` <button class="link" data-refund="${invoice}">Refund</button>` : ''}</td></tr>`).join('') ||
+    '<tr><td colspan="4">No sales yet.</td></tr>';
+}
+function download(rows, id) {
+  const lines = [['sale', 'date', 'type', 'customer', 'amount_usdc', 'partner_got_usdc', 'transaction'],
+    ...rows.map(r => [r.invoice ?? '', new Date(r.at * 1000).toISOString(), r.type, r.payer ?? '', r.amount === null ? '' : decimal(r.amount), r.partner === null ? '' : decimal(r.partner), r.hash ?? ''])];
+  const link = Object.assign(document.createElement('a'), { download:`billet-${id.slice(0, 8)}.csv`,
+    href:URL.createObjectURL(new Blob([lines.map(l => l.join(',')).join('\r\n') + '\r\n'], { type:'text/csv' })) });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+/* A recorded agreement, played back one transaction at a time. */
+async function showRecorded(name) {
+  const { token, deals } = await recorded();
+  const deal = deals.find(d => d.name === name);
+  if (!deal) throw new ChainError('There’s no recorded agreement with that name.');
+  view = 'reader';
+  const { steps } = deal;
+  layout({ id:deal.id, token, status:steps[0].status }, examples[name][0]);
+  $('#until').textContent = `${name === 'levels' ? examples[name][1] + ' ' : ''}Recorded on Testnet, ${when(steps[0].at)}.`;
+  $('#act').innerHTML = '<button class="button" id="replay">Play again</button><a class="button primary" href="new.html">Create your own</a>';
+  const told = ({ kind, amount, partner, status }) => ({
+    sale:[`A ${fmt(amount)} USDC sale paid the partner ${fmt(partner)}.`, status.partner_owed ? 'The partner’s wallet couldn’t receive it, so it’s waiting for them.' : next(status).join(' ')],
+    refund:[`The seller refunded a ${fmt(amount)} USDC sale.`, 'The partner kept what they were paid. The next sales make it up first.'],
+    direct:[`${fmt(amount)} USDC arrived without an approved link.`, 'It doesn’t count as a sale. Both sides must agree to return it.'],
+    close:[`The deadline passed. ${fmt(amount)} went back to the seller.`, 'Nothing is left set aside.'],
+    claim:[`The partner claimed the ${fmt(amount)} USDC that was waiting.`, ''],
+  })[kind];
+  const row = s => ({ ...s, type:s.kind, proof:tx(s.hash), partner:['sale', 'claim'].includes(s.kind) ? s.kind === 'claim' ? null : s.partner : null,
+    invoice:['sale', 'refund'].includes(s.kind) ? s.invoice : null, payer:s.kind === 'close' ? null : s.payer,
+    label:{ sale:`Sale ${s.invoice}`, refund:`Refund of sale ${s.invoice}`, direct:'Not a sale', close:'Closed', claim:'Claimed by the partner' }[s.kind] });
+  let timer;
+  const show = (i, play) => {
+    paint(steps[i].status, steps[i].status.levels, play);
+    story(...told(steps[i]));
+    table(steps.slice(0, i + 1).map(row).reverse());
+    if (i < steps.length - 1) timer = setTimeout(() => show(i + 1, true), 2200);
+  };
+  const play = () => { clearTimeout(timer); show(still.matches ? steps.length - 1 : 0, false); };
+  $('#replay').onclick = play;
+  $('#csv').onclick = () => download(steps.map(row), deal.id);
+  play();
+}
+
+/* A live agreement, read from the contract. */
+async function showLive(id) {
+  const { hash } = await contractCode();
+  let deal = await readAgreement(id, hash), latest;
+  const links = { sales:{}, refunds:{}, closed:null };
+  const mine = () => savedDeal(id)?.role === 'seller';
+  const trial = () => Boolean(secretOf(deal.status.seller));
+  view = query.get('as') === 'partner' ? 'partner' : mine() ? 'seller' : 'reader';
+  const over = () => Date.now() / 1000 >= deal.status.deadline;
+
+  function rows() {
+    return deal.sales.flatMap(s => {
+      const sale = { ...s, type:'sale', label:`Sale ${s.invoice}`, hash:links.sales[s.invoice], proof:tx(links.sales[s.invoice]) || `<a class="tx" href="${explorer('contract', id)}" target="_blank" rel="noopener">Contract</a>`,
+        payer:s.payer === deal.status.seller ? null : s.payer, off:s.refunded,
+        refundable:view === 'seller' && !pendingOn(id) && !s.refunded && !over() && !deal.status.closed };
+      if (s.payer === deal.status.seller) sale.label += ', paid by card';
+      if (s.refunded) sale.label += ', refunded';
+      if (s.refunded && links.refunds[s.invoice]) sale.proof += ' ' + tx(links.refunds[s.invoice], 'Refund');
+      return [sale];
+    }).reverse();
+  }
+
+  function render(play = false) {
+    const { status } = deal, who = names[view];
+    const ended = over() || status.closed;
+    paint(status, status.levels, play);
+    $('#until').textContent = `${ended ? 'The deadline was' : 'The deadline is'} ${when(status.deadline)}.`;
+    const waiting = pendingOn(id);
+    if (waiting) {
+      story(`${doing(waiting.what)} isn’t confirmed yet.`, 'Stellar stopped answering after it was sent, so it may have gone through. Check before you do anything else here.');
+      $('#act').innerHTML = '<button class="button primary" data-do="check">Check again</button>';
+      $('#more').innerHTML = '';
+      return table(rows());
+    }
+    const owed = view === 'partner' ? status.partner_owed : view === 'seller' ? status.seller_owed : 0n;
+    if (owed) story(`${fmt(owed)} USDC is waiting for you.`, 'Your wallet couldn’t receive it when the sale was paid. Add USDC to your wallet, then claim it.');
+    else if (latest) story(...latest);
+    else if (status.closed) story('This agreement is closed.', `${who.seller} got ${fmt(status.seller_total)} USDC. ${who.partner} got ${fmt(status.partner_total)}.`);
+    else if (over()) story('The deadline has passed.', status.held ? `The ${fmt(status.held)} USDC set aside goes back to ${lower(who.seller)}. Anyone can release it.` : 'Nothing is set aside. Everyone has been paid.');
+    else story(...next(status));
+    $('#act').innerHTML = (owed ? `<button class="button primary" data-do="claim">Claim ${fmt(owed)} USDC</button>` : '') +
+      (over() && !status.closed && status.held ? '<button class="button primary" data-do="close">Close and release</button>' : '');
+    selling(view === 'seller' && !ended);
+    table(rows());
+  }
+
+  function selling(open) {
+    const box = $('#more');
+    if (!open) {
+      box.innerHTML = view === 'reader' && !over() ? '<p class="row"><button class="link" data-do="mine">I’m the seller</button></p>' : '';
+      return;
+    }
+    if (!secretOf(deal.status.signer)) {
+      box.innerHTML = `<div class="act"><h2>This browser can’t approve sales</h2><p>The approval key is in the browser that made this agreement. You can replace it here with your wallet. Unpaid links made with the old key will stop working.</p>
+        <div class="row"><button class="button" data-do="key">Replace the approval key</button></div></div>`;
+      return;
+    }
+    const { levels, sales } = deal.status, level = nextLevel(levels, sales);
+    // A new agreement starts just short of the target, so the next sale shows the bonus.
+    const amount = !level ? 100n * unit : sales ? level.min - sales : level.min * 99n / 100n;
+    box.innerHTML = `<div class="act"><label>Next sale <span class="field"><input class="wide" id="amount" inputmode="decimal" autocomplete="off" value="${fmt(amount)}"> USDC</span></label>
+      <div class="row">${savedDeal(id)?.customer ? '<button class="button primary" data-do="pay">Pay as the test customer</button>' : ''}
+        <button class="button" data-do="link">Send a payment link</button><button class="button" data-do="card">Record a card sale</button></div><div id="made"></div></div>`;
+  }
+
+  // A busy node can answer with the state from before the last transaction.
+  const flat = () => JSON.stringify(deal.status, (k, v) => typeof v === 'bigint' ? String(v) : v);
+  async function refresh(before) {
+    for (let i = 0; i < 6; i++) {
+      deal = await readAgreement(id, hash);
+      if (flat() !== before) break;
+      await new Promise(done => setTimeout(done, 1000));
+    }
+  }
+
+  // Every transaction from this page goes through here. It is saved before it is sent and
+  // forgotten once its result is known, so a lost answer never leads to a second payment.
+  const doing = ({ kind, amount, invoice }) => ({ pay:`The ${fmt(BigInt(amount ?? 0))} USDC sale`, refund:`The refund of sale ${invoice}`,
+    close:'Closing this agreement', claim:'Your claim', key:'The new approval key' })[kind];
+  async function send(note, what, wallet, operation) {
+    what.before = flat();
+    await settle(note, what, () => submit(wallet, operation, [], signed => keepPending(id, { ...signed, what })));
+  }
+  async function settle(note, what, result) {
+    try {
+      const { hash:done } = await result().catch(error => {
+        if (!(error instanceof UnsureError || error instanceof BusyError)) keepPending(id);
+        throw error;
+      });
+      if (what.kind === 'pay') links.sales[what.invoice] = done;
+      if (what.kind === 'refund') links.refunds[what.invoice] = done;
+      await refresh(what.before);
+      keepPending(id);
+      latest = told(what);
+      note.innerHTML = ['close', 'claim'].includes(what.kind) ? tx(done) : '';
+      render(true);
+    } catch (error) {
+      if (!pendingOn(id)) throw error;
+      note.textContent = '';
+      render();
+    }
+  }
+  function told({ kind, amount, invoice, before }) {
+    const who = names[view], { status } = deal, eased = BigInt(JSON.parse(before).held) - status.held;
+    if (kind === 'refund') return [`Sale ${invoice} is refunded.`, next(status).join(' ')];
+    if (kind === 'close') return [`Closed. ${fmt(BigInt(amount))} USDC went back to ${lower(who.seller)}.`, ''];
+    if (kind === 'claim') return [`You claimed ${fmt(BigInt(amount))} USDC.`, ''];
+    if (kind === 'key') return null;
+    const got = deal.sales.find(s => s.invoice === invoice)?.partner ?? 0n;
+    return [`That ${fmt(BigInt(amount))} USDC sale paid ${lower(who.partner)} ${fmt(got)}.`, eased > 0n ? `${fmt(eased)} of it was already set aside.` : next(status).join(' ')];
+  }
+  const find = () => readLinks(id, deal.sales[0]?.at ?? Date.now() / 1000).then(found => {
+    Object.assign(links.sales, found.sales);
+    Object.assign(links.refunds, found.refunds);
+    table(rows());
+  }).catch(() => { /* The contract link stays in place of each transaction. */ });
+
+  const amount = () => {
+    const value = units($('#amount').value);
+    if (!value) { $('#amount').focus(); throw new ChainError('Enter the amount in USDC, like 10 or 49.50.'); }
+    return value;
+  };
+  const enough = async (address, cost) => {
+    const [{ usdc:held }] = await wallets([address], usdc(deal.token.assetIssuer));
+    if ((held ?? 0n) < cost) throw new ChainError(`This needs ${fmt(cost)} USDC and the wallet holds ${fmt(held ?? 0n)}.${deal.token.assetIssuer === circleIssuer ? ' Get free test USDC at faucet.circle.com.' : ''}`);
+  };
+  const bill = (value, payer) => approve(secretOf(deal.status.signer), { id, deadline:deal.status.deadline },
+    { invoice:nextInvoice(id, deal.status.last_invoice), amount:value, payer });
+  async function pay(wallet, value, note) {
+    note.textContent = 'Paying on Stellar. This takes about 5 seconds.';
+    const paid = bill(value, wallet.address);
+    await send(note, { kind:'pay', invoice:paid.invoice, amount:String(value) }, wallet, operations.pay(id, wallet.address, paid));
+    $('#picture').scrollIntoView({ block:'nearest' });
+  }
+
+  const actions = {
+    async check(note) {
+      const { what, ...sent } = pendingOn(id) ?? {};
+      if (!what) return render();
+      note.textContent = 'Checking with Stellar…';
+      try { await settle(note, what, () => confirm(sent)); }
+      catch (error) { await refresh().catch(() => {}); latest = null; render(); throw error; }
+      if (pendingOn(id)) note.textContent = 'Still no answer from Stellar. Try again in a moment.';
+    },
+    async pay(note) {
+      const value = amount(), wallet = await walletFor(savedDeal(id).customer, note);
+      await enough(wallet.address, value);
+      await pay(wallet, value, note);
+    },
+    async card(note) {
+      const value = amount(), { status } = deal;
+      const after = sell(status.levels, status, value), back = after.seller_total - status.seller_total;
+      const yes = await ask('Record a card sale', [`Use this when a customer paid you ${fmt(value)} outside Billet, such as by card.`,
+        `Your wallet pays in ${fmt(value)} USDC and gets ${fmt(back)} straight back. ${fmt(after.partner_total - status.partner_total)} goes to your partner.${after.held > status.held ? ` ${fmt(after.held - status.held)} is set aside.` : ''}`], `Pay in ${fmt(value)} USDC`);
+      if (!yes) return;
+      const wallet = await walletFor(status.seller, note);
+      if (!wallet) return;
+      await enough(wallet.address, value);
+      await pay(wallet, value, note);
+    },
+    async link() {
+      const value = amount(), made = bill(value, null);
+      const url = new URL('pay.html', location.href);
+      url.hash = new URLSearchParams({ c:id, n:made.invoice, a:decimal(value), s:made.signature });
+      $('#made').innerHTML = `<div class="box"><label for="url">Payment link for ${fmt(value)} USDC</label><input id="url" readonly value="${escape(url.href)}">
+        <div class="row"><button class="button" id="copy">Copy link</button><a class="button" href="${escape(url.href)}" target="_blank">Open it</a><button class="link" id="qr">Show QR code</button></div><div id="code"></div></div>`;
+      $('#copy').onclick = event => copy(event.target, url.href);
+      $('#qr').onclick = event => { $('#code').innerHTML = qrSvg(url.href); event.target.remove(); };
+      $('#url').onfocus = event => event.target.select();
+    },
+    async refund(note, invoice) {
+      const sale = deal.sales.find(s => s.invoice === Number(invoice)), { seller } = deal.status;
+      const card = sale.payer === seller, cost = card ? 0n : sale.amount;
+      if (cost) await enough(seller, cost);
+      const yes = await ask(`Refund sale ${invoice}`, [card ? 'You took this sale outside Billet, so refund the customer there. Your wallet pays nothing here.' :
+        `${fmt(cost)} USDC leaves your wallet and goes back to the customer.`,
+        `Your partner keeps the ${fmt(sale.partner)} they got. Their next commission makes up for it, but only if there are more sales.`], card ? 'Take it off the total' : `Refund ${fmt(cost)} USDC`);
+      if (!yes) return;
+      const wallet = await walletFor(seller, note);
+      if (!wallet) return;
+      note.textContent = 'Refunding on Stellar…';
+      await send(note, { kind:'refund', invoice:sale.invoice }, wallet, operations.refund(id, invoice));
+    },
+    async close(note) {
+      const { seller, held } = deal.status;
+      const wallet = trial() ? await walletFor(seller, note) : await connect(note);
+      if (!wallet) return;
+      note.textContent = 'Closing on Stellar…';
+      await send(note, { kind:'close', amount:String(held) }, wallet, operations.settle(id));
+    },
+    async claim(note) {
+      const payee = deal.status[view], owed = deal.status[view + '_owed'];
+      const wallet = await walletFor(payee, note);
+      if (!wallet) return;
+      const asset = usdc(deal.token.assetIssuer);
+      const [held] = await wallets([payee], asset);
+      if (!held.active) {
+        note.textContent = 'Activating your wallet with free Testnet funds…';
+        await friendbot(payee);
+      }
+      if (held.usdc === null) {
+        note.textContent = 'Adding USDC to your wallet…';
+        await submit(wallet, operations.trust(asset));
+      }
+      note.textContent = 'Claiming on Stellar…';
+      await send(note, { kind:'claim', amount:String(owed) }, wallet, operations.claim(id, payee));
+    },
+    async mine(note) {
+      const wallet = await connect(note);
+      if (!wallet) return;
+      if (wallet.address !== deal.status.seller) throw new ChainError('That wallet isn’t the seller in this agreement.');
+      keepDeal({ id, title:titleOf(deal.status.levels), deadline:deal.status.deadline, role:'seller' });
+      open('seller');
+    },
+    async key(note) {
+      const wallet = await walletFor(deal.status.seller, note);
+      if (!wallet) return;
+      const signer = sdk.Keypair.random();
+      keepKeys([signer]);
+      note.textContent = 'Replacing the key on Stellar…';
+      await send(note, { kind:'key' }, wallet, operations.setSigner(id, signer.publicKey()));
+    },
+    async share(note, _, button) {
+      const url = new URL('agreement.html', location.href);
+      url.search = new URLSearchParams({ id, as:'partner' });
+      await copy(button, url.href);
+    },
+    async view(note, to) { open(to); },
+  };
+
+  function open(as) {
+    view = as;
+    const swap = mine() && trial() ? ['seller', 'partner'].map(v => `<button data-do="view" data-to="${v}" aria-pressed="${v === as}">${v === 'seller' ? 'Your view' : 'Partner’s view'}</button>`).join('') : '';
+    layout(deal, titleOf(deal.status.levels), swap + (as === 'seller' ? '<button data-do="share">Copy partner’s link</button>' : ''));
+    latest = null;
+    $('#csv').onclick = () => download(deal.sales.flatMap(s => [
+      { ...s, type:s.payer === deal.status.seller ? 'card sale' : 'sale', hash:links.sales[s.invoice] },
+      ...s.refunded ? [{ ...s, type:'refund', partner:null, hash:links.refunds[s.invoice] }] : []]), id);
+    render();
+  }
+  root.onclick = event => {
+    const button = event.target.closest('[data-do],[data-refund]');
+    if (!button) return;
+    const { do:name = 'refund', to, refund } = button.dataset;
+    if (pendingOn(id) && !['check', 'view', 'share'].includes(name)) return render();
+    run($('#note'), root, () => actions[name]($('#note'), refund ?? to, button));
+  };
+  open(view);
+  find();
+  if (pendingOn(id)) run($('#note'), root, () => actions.check($('#note')));
+
+  // Catch payments made from a link in another tab, and the deadline itself.
+  document.addEventListener('visibilitychange', async () => {
+    if (document.hidden || isWorking() || $('#made')?.contains(document.activeElement)) return;
+    const { sales } = deal.status;
+    try { await refresh(); } catch { return; }
+    if (deal.status.sales === sales || isWorking()) return;
+    latest = null;
+    render(true);
+    find();
+  });
+  const left = deal.status.deadline * 1000 - Date.now() + 6000;
+  if (left > 0 && left < 2 ** 31) setTimeout(() => { if (!isWorking()) { latest = null; render(); } }, left);
+}
+
+try {
+  if (query.has('example')) await showRecorded(query.get('example'));
+  else await showLive(query.get('id'));
+} catch (error) {
+  if (!(error instanceof ChainError)) console.error(error);
+  root.innerHTML = `<h1>This agreement didn’t open</h1><p class="lede">${escape(error instanceof ChainError ? error.message : 'Something went wrong. Refresh the page.')}</p>
+    <div class="row"><button class="button" id="retry">Try again</button><a class="button" href="agreements.html">See all agreements</a></div>`;
+  $('#retry').onclick = () => location.reload();
+}

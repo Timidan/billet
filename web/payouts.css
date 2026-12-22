@@ -1,6 +1,6 @@
 /* Monthly partner statement */
 :root {
-  --paper:#fcfcfa; --shade:#f2f3f0; --line:#dedfd9; --outline:#94948e; --field:#fff;
+  --shade:#efece4; --line:#dedfd9; --outline:#94948e; --field:#fff;
   font:15px/1.45 var(--ui); color:var(--ink); background:var(--paper);
   font-variant-numeric:tabular-nums; -webkit-text-size-adjust:100%;
 }
@@ -140,10 +140,10 @@ tr[data-status=refunded] .status select { color:var(--muted) }
 .status small:empty { display:none }
 #revision { padding-block:5px; font-size:13px; font-weight:600; overflow-wrap:anywhere }
 #revision::after { content:' ↑' }
-.foot { margin-top:20px; font-size:14px; color:var(--muted); overflow-wrap:anywhere }
-.foot a { display:inline-flex; align-items:center; gap:4px; color:var(--ink) }
-.foot a:hover { color:var(--accent) }
-.foot .icon { width:14px; height:14px }
+.fine { margin-top:20px; font-size:14px; color:var(--muted); overflow-wrap:anywhere }
+.fine a { display:inline-flex; align-items:center; gap:4px; color:var(--ink) }
+.fine a:hover { color:var(--accent) }
+.fine .icon { width:14px; height:14px }
 
 @media(max-width:900px) {
   .review { grid-template-columns:minmax(0,1fr); padding:22px }
@@ -218,7 +218,7 @@ tr[data-status=refunded] .status select { color:var(--muted) }
 @media print {
   @page { margin:16mm 14mm }
   :root { font-size:10.5pt; background:#fff; print-color-adjust:exact; -webkit-print-color-adjust:exact }
-  nav,.network,.intake,.help,#file-error,.period,.terms,.progress,.output,.foot a,.pick .icon,#revision { display:none!important }
+  nav,.network,.intake,.help,#file-error,.period,.terms,.progress,.output,.fine a,.pick .icon,#revision { display:none!important }
   .wrap,main.wrap { width:100%; padding:0 }
   header { border:0 }
   .bar { padding-bottom:18px }
@@ -242,3 +242,8 @@ tr[data-status=refunded] .status select { color:var(--muted) }
   .status .pick { margin:0 }
   .status select { appearance:none; min-height:0; padding:0; border:0; background:none; font-weight:400; color:inherit }
 }
+
+#use { display:inline-flex; align-items:center; min-height:44px; padding:0 18px; margin-top:20px; border-radius:3px; font-weight:550; text-decoration:none }
+#use:hover { color:var(--paper); background:var(--accent) }
+@media print { #use { display:none } }
+main.wrap { width:min(90%,1520px) }
