@@ -182,3 +182,6 @@ $('#own').onclick = () => checked() && run(note, document, async () => {
     finish({ ...terms, id, hash, role:'seller' });
   } catch (error) { shown.stop(); throw stopped(error); }
 });
+
+// Both start switched off in the page, so a press before this script has loaded isn't lost.
+$('#trial').disabled = $('#own').disabled = false;
