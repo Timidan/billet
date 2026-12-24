@@ -35,14 +35,14 @@ const busy = 'Stellar Testnet is busy or out of reach. Try again in a moment.';
 const unsure = 'Stellar stopped answering before confirming this, so it may still go through.';
 const reasons = {
   2:'This wallet can’t pay this invoice.', 3:'This invoice is already paid.', 4:'The deadline has passed, so this agreement no longer takes payments.',
-  5:'The deadline hasn’t passed yet.', 8:'This sale was already refunded or doesn’t exist.',
-  10:'There isn’t enough USDC in the wallet.', 11:'The USDC issuer has frozen this wallet.', 13:'This wallet can’t receive this USDC yet. Add USDC to the wallet first.',
+  5:'The deadline hasn’t passed yet.', 6:'There’s nothing left to claim. Refresh the page.', 8:'This sale was already refunded or doesn’t exist.',
+  10:'There isn’t enough USDC in the wallet.', 11:'The USDC issuer has frozen this wallet.', 13:'The wallet being paid isn’t set up for this USDC yet. Its owner can add USDC in their wallet app.',
 };
 function explain(error) {
   if (error instanceof ChainError) return error;
   const text = String(error?.message ?? error);
   const code = /Error\(Contract, #(\d+)\)/.exec(text)?.[1];
-  const reason = reasons[code] ?? (/Error\(Auth|InvalidAction/.test(text) ? 'The contract refused this. Check that the link and wallet belong to this agreement.' :
+  const reason = reasons[code] ?? (/Error\((Auth|Crypto)|InvalidAction/.test(text) ? 'The contract refused this. Check that the link and wallet belong to this agreement.' :
     /MissingValue/.test(text) ? 'Stellar can’t find Billet’s contract. Try again in a moment. If that doesn’t help, Testnet was reset and this site has to be set up again.' : null);
   return reason ? new ChainError(reason, { cause:error }) : new BusyError(busy, { cause:error });
 }
@@ -79,7 +79,18 @@ export async function submit(wallet, operations, others = [], keep = () => {}) {
       { fee:'10000', networkPassphrase:passphrase });
     for (const op of list) builder.addOperation(op);
     let tx = builder.setTimeout(180).build();
-    if (tx.operations[0].type === 'invokeHostFunction') tx = await again(() => server.prepareTransaction(tx));
+    if (tx.operations[0].type === 'invokeHostFunction') {
+      const trial = await again(async () => {
+        const reply = await server.simulateTransaction(tx);
+        if (reply.error) throw new Error(reply.error);
+        return reply;
+      });
+      // Stellar's trial run doesn't count everything a payout writes when the wallet can't receive it.
+      // Without this extra room, nobody could close an agreement while its seller's wallet can't take USDC.
+      const { instructions, diskReadBytes, writeBytes } = trial.transactionData.build().resources;
+      trial.transactionData.setResources(instructions, diskReadBytes, writeBytes + 400).setResourceFee(BigInt(trial.minResourceFee) + 20000n);
+      tx = sdk.rpc.assembleTransaction(tx, trial).build();
+    }
     for (const other of others) await other.sign(tx);
     tx = await wallet.sign(tx);
     signed = { envelope:tx.toXDR(), hash:hex(tx.hash()), until:Number(tx.timeBounds.maxTime) };
@@ -92,10 +103,15 @@ export async function submit(wallet, operations, others = [], keep = () => {}) {
 // Stellar runs it at most once, so this can't pay twice.
 export async function confirm({ envelope, hash, until }, first = false) {
   try {
-    let sends = 0;
-    const sent = await again(() => { sends++; return server.sendTransaction(TransactionBuilder.fromXDR(envelope, passphrase)); });
+    let lost = 0;
+    const sent = await again(async () => {
+      lost++;
+      const reply = await server.sendTransaction(TransactionBuilder.fromXDR(envelope, passphrase));
+      lost--;
+      return reply;
+    });
     // After a lost reply, a refusal can just mean that the first copy went through.
-    if (first && sends === 1 && sent.status === 'ERROR') {
+    if (first && !lost && sent.status === 'ERROR') {
       const type = sent.errorResult?.result?.type;
       throw new ChainError(type === 'txInsufficientBalance' ? 'This wallet needs more Test XLM for network fees.' :
         `Stellar refused this transaction (${type}). No money moved. Refresh the page and try again.`, { cause:type });
@@ -224,7 +240,7 @@ const recordKey = (id, name, of) => xdr.LedgerKey.contractData(new xdr.LedgerKey
 export async function readAgreement(id, wasmHash, wanted = true) {
   if (!StrKey.isValidContract(id ?? '')) throw new ChainError('This agreement link is incomplete. Ask for the full link.');
   try {
-    const { entries } = await again(() => server.getLedgerEntries(new Contract(id).getFootprint()));
+    const { entries, latestLedger:ledger } = await again(() => server.getLedgerEntries(new Contract(id).getFootprint()));
     const instance = entries[0]?.val.contractData.val.instance;
     if (!instance) throw new ChainError('No agreement here. Stellar resets Testnet now and then, which clears old agreements.');
     const code = instance.executable.wasmHash?.value;
@@ -233,7 +249,7 @@ export async function readAgreement(id, wasmHash, wanted = true) {
     if (agreementId(status.seller, { ...status, wasmHash }) !== id) throw new ChainError('This agreement wasn’t made with this version of Billet, so it can’t be trusted.');
     if (!wanted) return { id, status };
     const [token, sales] = await Promise.all([readToken(status.token, id), readSales(id, status.last_invoice, wanted)]);
-    return { id, status, token, sales };
+    return { id, status, token, sales, ledger };
   } catch (error) { throw explain(error); }
 }
 

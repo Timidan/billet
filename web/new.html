@@ -39,23 +39,24 @@
       <p class="row"><button type="button" class="link" id="add">Add another target</button></p>
       <label class="line">Deadline <input type="datetime-local" name="deadline" required></label>
       <p class="row"><button type="button" class="link" data-days="30">In 30 days</button><button type="button" class="link" data-days="0.0035">In 5 minutes, to see it missed</button></p>
-      <p class="note"><button type="button" class="link" id="pixomi">Use Pixomi AI’s published rates</button> from <a href="https://pixomi.ai/affiliate-program/" target="_blank" rel="noopener">their affiliate page</a>. Just an example. Pixomi AI has no part in Billet.</p>
       <p id="problem" class="problem" role="alert"></p>
+      <div class="go">
+        <button type="button" class="button primary" id="trial">Create a test agreement</button>
+        <p>No wallet needed. Billet makes temporary ones in this browser for you, your partner and a customer, and gives you and the customer test USDC. Or <a href="#wallet">use your own</a>.</p>
+      </div>
+      <p class="note"><button type="button" class="link" id="pixomi">Use Pixomi AI’s published rates</button> from <a href="https://pixomi.ai/affiliate-program/" target="_blank" rel="noopener">their affiliate page</a>. Just an example. Pixomi AI has no part in Billet.</p>
     </div>
     <div class="live">
       <div id="picture"></div>
       <p id="story" role="status"></p>
     </div>
   </form>
-  <section id="sign" class="ways">
-    <div>
-      <h2>Try it without a wallet</h2>
-      <p>Billet makes temporary Testnet wallets in this browser for you, your partner and a customer, and gives them test USDC.</p>
-      <button class="button primary" id="trial">Create a test agreement</button>
-    </div>
+  <section id="wallet" class="ways">
     <div>
       <h2>Use your own wallet</h2>
-      <p>For Varial (formerly Freighter) on Testnet. Sales are paid in Circle’s test USDC.</p>
+      <p>For Varial (formerly Freighter) on Testnet. Sales are paid in Circle’s test USDC. <a href="https://faucet.circle.com">Circle’s faucet</a> gives 20 at a time, so set a target of 20 or less.</p>
+    </div>
+    <div>
       <label>Partner’s Stellar address<input id="partner" autocomplete="off" spellcheck="false" placeholder="G…" maxlength="56"></label>
       <button class="button" id="own">Connect and create</button>
     </div>
@@ -70,7 +71,7 @@
   <a class="brand" href="./" aria-label="Billet home">Billet</a>
   <a href="payouts.html">Check a past month</a>
   <a href="splits.html">Fixed splits</a>
-  <p>Billet runs on Stellar Testnet with test money only. It is independent software, not affiliated with or endorsed by the Stellar Development Foundation. “Stellar” is a trademark of the Stellar Development Foundation. All rights reserved.</p>
+  <p>Billet runs on Stellar Testnet with test money only. It is independent software, not affiliated with or endorsed by the Stellar Development Foundation. “Stellar” is a trademark of the Stellar Development Foundation. All rights reserved. USDC is a trademark of Circle Internet Group, Inc. and/or its affiliates.</p>
 </footer>
 </body>
 </html>

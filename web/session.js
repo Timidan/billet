@@ -36,8 +36,9 @@ export async function contractCode() {
 let connected;
 export const connectedAddress = () => connected?.address;
 export async function connect(note) {
-  if (connected) return connected;
-  const address = await connectWallet(note, passphrase);
+  // The account can change in Varial after this page connected, so look again.
+  if (connected) try { await checkWallet(connected.address); return connected; } catch { connected = null; }
+  const address = await connectWallet(note, passphrase).catch(error => { throw new ChainError(error.message || 'Varial had a problem. Open it and check it works, then try again.'); });
   if (!address) return null;
   note.textContent = '';
   return connected = { address, async sign(tx) {
@@ -45,10 +46,11 @@ export async function connect(note) {
     note.textContent = 'Review and sign in Varial.';
     const result = await walletReply(window.freighterApi.signTransaction(tx.toXDR(), { address, networkPassphrase:passphrase }), 150000)
       .catch(error => { throw new ChainError(error.message); });
-    note.textContent = '';
     if (result.error || !result.signedTxXdr) {
-      throw new ChainError(/locked/i.test(result.error?.message) ? 'Unlock Varial and try again. Nothing was sent.' : 'Varial closed or declined the request. Nothing was sent.');
+      throw new ChainError(result.error?.code === -4 ? 'Varial closed or declined the request. Nothing was sent. Try again when ready.' :
+        'Varial couldn’t open this request. Nothing was sent. Update it to version 5.52 or newer, refresh this page and try again.');
     }
+    note.textContent = 'Signed. Waiting for Stellar…';
     const signed = sdk.TransactionBuilder.fromXDR(result.signedTxXdr, passphrase);
     if (sha256(signed.hash()) !== sha256(tx.hash())) throw new ChainError('Varial returned a different transaction. Nothing was sent.');
     return signed;

@@ -79,7 +79,6 @@ async function body(req) {
 export function createApp(db, config, actions) {
   const readOnly = actions.readOnly === true;
   const hosts = new Set(['127.0.0.1', 'localhost']);
-  if (readOnly && process.env.PUBLIC_HOST) hosts.add(process.env.PUBLIC_HOST.toLowerCase().replace(/:\d+$/, ''));
   const limits = new Map();
   let queue = Promise.resolve();
   function enqueue(job) {
@@ -164,7 +163,8 @@ export function createApp(db, config, actions) {
     };
     try {
       const host = req.headers.host?.toLowerCase().replace(/:\d+$/, '');
-      if (!hosts.has(host)) return json({ error: 'Invalid Host' }, 403);
+      // The recorded ledger is public and can't be changed, so any address may show it.
+      if (!readOnly && !hosts.has(host)) return json({ error: 'Invalid Host' }, 403);
       // The static build saves each reply as a .json file, so pages ask for that name here too.
       const path = new URL(req.url, 'http://localhost').pathname.replace(/^(\/api\/.+)\.json$/, '$1');
       if (path === '/favicon.ico') { res.writeHead(204); return res.end(); }

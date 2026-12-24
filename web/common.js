@@ -28,7 +28,7 @@ export function networkHeader() {
     <div id="credits" popover>
       <strong>Stellar ${network}</strong>
       <p>Only test assets are used. This is independent software, not affiliated with, sponsored or endorsed by the Stellar Development Foundation.</p>
-      <p>“Stellar” is a trademark of the Stellar Development Foundation. All rights reserved.</p>
+      <p>“Stellar” is a trademark of the Stellar Development Foundation. All rights reserved. USDC is a trademark of Circle Internet Group, Inc. and/or its affiliates.</p>
       <button popovertarget="credits" popovertargetaction="hide">Close</button>
     </div>`;
 }
@@ -74,7 +74,7 @@ export async function connectWallet(walletNote, networkPassphrase) {
   const sdk = window.freighterApi;
   walletNote.textContent = 'Looking for Varial (Freighter)…';
   if (!sdk || !(await sdk.isConnected()).isConnected) {
-    walletNote.innerHTML = 'Open this page in a browser with Varial (Freighter) installed. Get the extension for <a href="https://chromewebstore.google.com/detail/freighter/bcacfldlkkdogcmkkibnjlakofdplcbk" target="_blank" rel="noopener noreferrer">Chrome</a> or <a href="https://addons.mozilla.org/en-US/firefox/addon/freighter/" target="_blank" rel="noopener noreferrer">Firefox</a>.';
+    walletNote.innerHTML = 'Varial (Freighter) didn’t answer. If you have it, refresh this page. If not, <a href="https://chromewebstore.google.com/detail/freighter/bcacfldlkkdogcmkkibnjlakofdplcbk" target="_blank" rel="noopener noreferrer">get it for Chrome</a>, then refresh this page.';
     return;
   }
   const network = await walletReply(sdk.getNetwork());

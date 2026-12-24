@@ -42,7 +42,8 @@ async function open() {
   // invoice and they are no longer than the forms allow.
   const named = names.some(Boolean), sure = named && names.every(name => name.length <= 60) && namesSigned(status.signer, id, bill.invoice, names, signed);
   const [seller, item] = sure ? names : ['', ''];
-  const paid = deal.sales.find(s => s.invoice === bill.invoice);
+  // After the seller replaces a lost key, an invoice number can be used again for another sale.
+  const paid = deal.sales.find(s => s.invoice === bill.invoice && s.amount === bill.amount);
   if (paid) {
     const links = await readLinks(id, paid.at).catch(() => null);
     return receipt(deal, { ...paid, id }, links?.[paid.refunded ? 'refunds' : 'sales'][bill.invoice], [seller, item]);
@@ -52,13 +53,14 @@ async function open() {
   }
   if (status.closed || Date.now() / 1000 >= status.deadline) throw new ChainError('The deadline for this link has passed. Ask the seller how to pay.');
 
-  // The temporary customer only exists in the browser that made the agreement.
+  // A test agreement's USDC can't be bought, and its customer only exists in the browser that made it.
   const customer = savedDeal(id)?.customer, tester = customer && secretOf(customer) && (!bill.payer || bill.payer === customer);
   document.title = `Pay ${fmt(bill.amount)} USDC · Billet`;
   page(`<h1>Pay ${seller ? typed(seller) : 'invoice ' + bill.invoice}</h1>
     ${item ? `<p class="lede">${typed(item)}</p>` : ''}
     <p class="due">${fmt(bill.amount)} ${assetLabel(token)}</p>
-    <div class="pay-ways">${tester ? '<button class="button primary" id="tester">Pay as the test customer</button>' : ''}<button class="button${tester ? '' : ' primary'}" id="own">Pay with Varial</button></div>
+    <div class="pay-ways">${token.assetIssuer === circleIssuer ? '<button class="button primary" id="own">Pay with Varial</button>' :
+      tester ? '<button class="button primary" id="tester">Pay as the test customer</button>' : '<p>This is a test agreement. To pay, open this link in the browser that made it.</p>'}</div>
     <p id="message" role="status"></p>
     <dl class="facts">${seller ? `<dt>Invoice</dt><dd class="num">${bill.invoice}</dd>` : ''}<dt>Pay before</dt><dd>${when(status.deadline)}</dd>
       <dt>Seller</dt><dd><a class="num" href="${explorer('account', status.seller)}" target="_blank" rel="noopener">${escape(short(status.seller))}</a></dd>${source(seller, item)}
@@ -68,7 +70,8 @@ async function open() {
   async function pay(wallet) {
     if (!wallet) return;
     if (bill.payer && bill.payer !== wallet.address) throw new ChainError(`This link is only for the wallet ${short(bill.payer)}.`);
-    if (wallet.address === status.partner) throw new ChainError('The seller’s partner can’t pay for a sale. Use another wallet.');
+    if (wallet.address === status.partner) throw new ChainError('The seller’s partner can’t pay for a sale. Switch accounts in Varial and try again.');
+    if (wallet.address === status.seller) throw new ChainError('This is the seller’s own wallet. Switch accounts in Varial to pay as a customer.');
     const [held] = await wallets([wallet.address], asset);
     if (!held.active) {
       note.textContent = 'Activating your wallet with free Testnet funds…';
@@ -79,14 +82,18 @@ async function open() {
       await submit(wallet, operations.trust(asset));
     }
     if ((held.usdc ?? 0n) < bill.amount) {
-      if (token.assetIssuer !== circleIssuer) throw new ChainError(`Your wallet holds ${fmt(held.usdc ?? 0n)} of this test USDC and needs ${fmt(bill.amount)}. Open this link in the browser that made the agreement to pay as its test customer.`);
-      note.innerHTML = `Your wallet holds ${fmt(held.usdc ?? 0n)} USDC and needs ${fmt(bill.amount)}. Get free test USDC from <a href="https://faucet.circle.com" target="_blank" rel="noopener">Circle’s faucet</a>, then pay again.`;
+      note.innerHTML = `Your wallet holds ${fmt(held.usdc ?? 0n)} USDC and needs ${fmt(bill.amount)}. Get free test USDC from <a href="https://faucet.circle.com" target="_blank" rel="noopener">Circle’s faucet</a>, 20 at a time, then pay again.`;
       return;
     }
-    note.textContent = 'Paying on Stellar. This takes about 5 seconds.';
+    note.textContent = 'Paying on Stellar. This usually takes 5 to 10 seconds.';
     let sent;
     try { await submit(wallet, operations.pay(id, wallet.address, bill), [], signed => { sent = signed; }); await paidBy(sent.hash); }
-    catch (error) { unsettled(error, sent); }
+    catch (error) {
+      // It may be paid after all, from another tab or before a reload. Then show the receipt.
+      const now = await readAgreement(id, code, bill.invoice).catch(() => null);
+      if (now?.sales[0]?.amount === bill.amount) return start();
+      unsettled(error, sent);
+    }
   }
   // Once it's sent, only offer to check that payment. The contract takes each invoice once either way.
   function unsettled(error, sent) {
@@ -116,8 +123,8 @@ async function open() {
     $('.pay-ways').remove();
     note.innerHTML = 'Paid. ' + tx(hash, 'See the transaction');
   }
-  if (tester) $('#tester').onclick = () => run(note, root, async () => pay(await walletFor(customer, note)));
-  $('#own').onclick = () => run(note, root, async () => pay(await connect(note)));
+  $('#tester')?.addEventListener('click', () => run(note, root, async () => pay(await walletFor(customer, note))));
+  $('#own')?.addEventListener('click', () => run(note, root, async () => pay(await connect(note))));
 }
 
 async function start() {

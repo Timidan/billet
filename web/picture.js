@@ -5,10 +5,9 @@ export const unit = 10_000_000n;
 export const fmt = value => (value < 0n ? '−' : '') + money(value < 0n ? -value : value).replace(/\.00$/, '');
 export const percent = bps => Number(bps) / 100 + '%';
 export const units = text => {
-  const clean = text.trim().replaceAll(',', '');
-  if (!/^\d{1,9}(?:\.\d{1,7})?$/.test(clean)) return null;
-  const [whole, fraction = ''] = clean.split('.');
-  return BigInt(whole + fraction.padEnd(7, '0'));
+  // Many people write 49.50 as 49,50, so commas may only group thousands.
+  const [, whole, fraction = ''] = /^(\d{1,9}|\d{1,3}(?:,\d{3}){1,2})(?:\.(\d{1,7}))?$/.exec(text.trim()) ?? [];
+  return whole ? BigInt(whole.replaceAll(',', '') + fraction.padEnd(7, '0')) : null;
 };
 export const still = matchMedia('(prefers-reduced-motion: reduce)');
 export const you = { seller:'You', partner:'Your partner' };
@@ -112,7 +111,7 @@ export const examples = {
   missed:['A missed deadline sent 91 back', 'The target wasn’t reached. The money set aside went to the seller.'],
   refund:['A refund after the bonus was paid', 'The partner kept their commission. The next sales made it up before paying more.'],
   card:['A sale paid by card', 'The seller paid it in. Their share came straight back in the same transaction.'],
-  levels:['Pixomi AI’s four published rates', 'Six test sales, up to 5,000 USDC. Pixomi AI has no part in Billet.'],
+  levels:['Four rates based on Pixomi AI’s', 'Six test sales, up to 5,000 USDC. Pixomi AI has no part in Billet.'],
   waiting:['A payout that waited', 'The partner’s wallet couldn’t receive USDC yet. They claimed the money later.'],
 };
 export function runs(root, { deals }, names) {

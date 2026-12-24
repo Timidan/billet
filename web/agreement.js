@@ -37,7 +37,8 @@ function next(status) {
   if (!level) return [`${percent(status.levels.at(-1).bps)} on every sale. Every target is reached.`, `${who.partner} earned ${fmt(status.partner_total)} USDC in total.`];
   const due = level.min - status.sales;
   const pays = sell(status.levels, status, due).partner_total - status.partner_total;
-  return [`${fmt(due)} USDC to go to ${percent(level.bps)}.`, `The sale that gets there pays ${lower(who.partner)} ${fmt(pays)} USDC.${status.held ? ` ${fmt(status.held)} is already set aside.` : ''}`];
+  // After a refund, the partner can already have more than the next target pays.
+  return [`${fmt(due)} USDC to go to ${percent(level.bps)}.`, !pays ? `${who.partner} already got the commission for those sales.` : `The sale that gets there pays ${lower(who.partner)} ${fmt(pays)} USDC.${status.held ? ` ${fmt(status.held)} is already set aside.` : ''}`];
 }
 
 function table(rows) {
@@ -110,7 +111,7 @@ async function showLive(id) {
         refundable:view === 'seller' && !pendingOn(id) && !s.refunded && !over() && !deal.status.closed };
       if (s.payer === deal.status.seller) sale.label += ', paid by card';
       if (s.refunded) sale.label += ', refunded';
-      if (s.refunded && links.refunds[s.invoice]) sale.proof += ' ' + tx(links.refunds[s.invoice], 'Refund');
+      if (s.refunded && links.refunds[s.invoice]) sale.proof += ' ' + tx(links.refunds[s.invoice], 'Refund transaction');
       return [sale];
     }).reverse().concat(others);
   }
@@ -128,9 +129,9 @@ async function showLive(id) {
       return table(rows());
     }
     const owed = view === 'partner' ? status.partner_owed : view === 'seller' ? status.seller_owed : 0n;
-    if (owed) story(`${fmt(owed)} USDC is waiting for you.`, 'Your wallet couldn’t receive it when the sale was paid. Add USDC to your wallet, then claim it.');
+    if (owed) story(`${fmt(owed)} USDC is waiting for you.`, 'Your wallet couldn’t receive it. Claim it, and your wallet is set up for USDC first.');
     else if (latest) story(...latest);
-    else if (status.closed) story('This agreement is closed.', `${who.seller} got ${fmt(status.seller_total)} USDC. ${who.partner} earned ${fmt(status.partner_total)}.`);
+    else if (status.closed) story('This agreement is closed.', `${who.seller} got ${fmt(status.seller_total - status.seller_owed)} USDC${status.seller_owed ? ` and can claim ${fmt(status.seller_owed)} more` : ''}. ${who.partner} earned ${fmt(status.partner_total)}.`);
     else if (over()) story('The deadline has passed.', status.held ? `The ${fmt(status.held)} USDC set aside goes back to ${lower(who.seller)}. Anyone can release it.` : 'Nothing is set aside.');
     else story(...next(status));
     if (view === 'seller' && status.partner_owed) $('#story').append(` ${fmt(status.partner_owed)} USDC is waiting because your partner’s wallet couldn’t receive it. They can claim it from the partner’s link.`);
@@ -202,7 +203,7 @@ async function showLive(id) {
   function told({ kind, amount, invoice, before }) {
     const who = names[view], { status } = deal, was = JSON.parse(before), eased = BigInt(was.held) - status.held;
     if (kind === 'refund') return [`Sale ${invoice} is refunded.`, next(status).join(' ')];
-    if (kind === 'close') return [`Closed. ${fmt(BigInt(amount))} USDC went back to ${lower(who.seller)}.`, ''];
+    if (kind === 'close') return [`Closed. ${fmt(BigInt(amount))} USDC ${status.seller_owed > BigInt(was.seller_owed) ? `is waiting for ${lower(who.seller)} to claim` : `went back to ${lower(who.seller)}`}.`, ''];
     if (kind === 'claim') return [`You claimed ${fmt(BigInt(amount))} USDC.`, ''];
     if (kind === 'key') return null;
     const got = deal.sales.find(s => s.invoice === invoice)?.partner ?? status.partner_total - BigInt(was.partner_total);
@@ -226,7 +227,7 @@ async function showLive(id) {
   const bill = (value, payer) => approve(secretOf(deal.status.signer), { id, deadline:deal.status.deadline },
     { invoice:nextInvoice(id, deal.status.last_invoice, $('#item').value.trim()), amount:value, payer });
   async function pay(wallet, value, note) {
-    note.textContent = 'Paying on Stellar. This takes about 5 seconds.';
+    note.textContent = 'Paying on Stellar. This usually takes 5 to 10 seconds.';
     const paid = bill(value, wallet.address);
     await send(note, { kind:'pay', invoice:paid.invoice, amount:String(value) }, wallet, operations.pay(id, wallet.address, paid));
   }
@@ -246,7 +247,12 @@ async function showLive(id) {
       await pay(wallet, value, note);
     },
     async card(note) {
-      const value = amount(), { status } = deal;
+      const value = amount();
+      // A sale since the page last looked would change what this dialog promises.
+      show(await readAgreement(id, hash));
+      // It may have closed, or have a new approval key. Then the page has no form and says why.
+      if (!$('#amount')) return;
+      const { status } = deal;
       const after = sell(status.levels, status, value), back = after.seller_total - status.seller_total;
       const yes = await ask('Record a card sale', [`Use this when a customer paid you ${fmt(value)} outside Billet, such as by card.`,
         `Your wallet pays in ${fmt(value)} USDC and gets ${fmt(back)} straight back. ${fmt(after.partner_total - status.partner_total)} goes to your partner.${after.held > status.held ? ` ${fmt(after.held - status.held)} is set aside.` : ''}`], `Pay in ${fmt(value)} USDC`);
@@ -262,9 +268,10 @@ async function showLive(id) {
       url.hash = new URLSearchParams({ c:id, n:made.invoice, a:decimal(value), s:made.signature,
         ...names.some(Boolean) && { f:names[0], i:names[1], t:signNames(secretOf(deal.status.signer), id, made.invoice, names) } });
       $('#made').innerHTML = `<div class="box"><label for="url">Payment link for ${fmt(value)} USDC</label><input id="url" readonly value="${escape(url.href)}">
-        <div class="row"><button class="button" id="copy">Copy link</button><a class="button" href="${escape(url.href)}" target="_blank">Open it</a><button class="link" id="qr">Show QR code</button></div><div id="code"></div></div>`;
+        <div class="row"><button class="button" id="copy">Copy link</button><a class="button" href="${escape(url.href)}" target="_blank">Open it</a>${trial() || /^(localhost|127\.)/.test(location.hostname) ? '' : '<button class="link" id="qr">Show QR code</button>'}</div><div id="code"></div></div>`;
       $('#copy').onclick = event => copy(event.target, url.href);
-      $('#qr').onclick = event => { $('#code').innerHTML = qrSvg(url.href); event.target.remove(); $('#code').scrollIntoView({ block:'nearest' }); };
+      // A phone can't pay a test agreement's link or open this computer's own address, so then there is no code to scan.
+      if ($('#qr')) $('#qr').onclick = event => { $('#code').innerHTML = qrSvg(url.href); event.target.remove(); $('#code').scrollIntoView({ block:'nearest' }); };
       $('#url').onfocus = event => event.target.select();
       // Anything typed from here on belongs to the next sale.
       for (const field of ['#amount', '#item']) $(field).defaultValue = $(field).value;
@@ -351,7 +358,7 @@ async function showLive(id) {
     latest = null;
     $('#csv').onclick = () => download(deal.sales.flatMap(s => [
       { ...s, type:s.payer === deal.status.seller ? 'card sale' : 'sale', hash:links.sales[s.invoice] },
-      ...s.refunded ? [{ ...s, type:'refund', partner:null, hash:links.refunds[s.invoice] }] : []]).concat(rows().filter(r => r.note)), id);
+      ...s.refunded ? [{ ...s, at:null, type:'refund', partner:null, hash:links.refunds[s.invoice] }] : []]).concat(rows().filter(r => r.note)), id);
     render();
   }
   root.onclick = event => {
@@ -366,21 +373,30 @@ async function showLive(id) {
   find();
   if (pendingOn(id)) run($('#note'), root, () => actions.check($('#note')));
 
-  // Catch payments made from a link in another tab, and the deadline itself.
-  document.addEventListener('visibilitychange', async () => {
+  // Shows anything done elsewhere, such as a payment from a link, a claim or closing.
+  function show(now) {
+    // A node that lags behind would take the page back in time.
+    if (now.ledger < deal.ledger) return;
+    const was = flat(), key = deal.status.signer;
+    deal = now;
+    if (flat() === was) return;
+    latest = null;
+    // Leave the sale form alone while someone is using it or its link is unpaid. A new key ends old links.
+    const link = $('#url')?.value;
+    const typed = [...root.querySelectorAll('#amount,#item')].some(i => i === document.activeElement || i.value !== i.defaultValue);
+    render(true, key === deal.status.signer && (typed || link && !deal.sales.some(s => link.includes(`&n=${s.invoice}&`))));
+    find();
+  }
+  async function catchUp() {
     if (document.hidden || isWorking()) return;
     let now;
     // Anything but a busy network means the page can't be trusted any more. Loading it again says why.
     try { now = await readAgreement(id, hash); } catch (error) { if (!(error instanceof BusyError)) location.reload(); return; }
-    if (isWorking() || now.status.sales === deal.status.sales) return;
-    deal = now;
-    latest = null;
-    // Leave the sale form alone while someone is using it or its link is unpaid.
-    const link = $('#url')?.value;
-    const typed = [...root.querySelectorAll('#amount,#item')].some(i => i === document.activeElement || i.value !== i.defaultValue);
-    render(true, typed || link && !deal.sales.some(s => link.includes(`&n=${s.invoice}&`)));
-    find();
-  });
+    // Another tab may be part-way through a payment. Its result shows on the next look.
+    if (!isWorking() && !pendingOn(id)) show(now);
+  }
+  document.addEventListener('visibilitychange', catchUp);
+  setInterval(catchUp, 10_000);
   const left = deal.status.deadline * 1000 - Date.now() + 6000;
   if (left > 0 && left < 2 ** 31) setTimeout(() => { if (!isWorking()) { latest = null; render(); } }, left);
 }

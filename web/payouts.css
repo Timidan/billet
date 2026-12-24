@@ -82,7 +82,6 @@ details[open] summary .icon { rotate:180deg }
 #balance-label { font-size:15px; font-weight:600 }
 .amount { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin:8px 0 18px; container-type:inline-size }
 #due { min-width:0; font:400 clamp(18px,(100cqi - 110px)/(.61 * var(--digits)),clamp(44px,6vw,64px))/1.1 var(--mono); letter-spacing:-.03em; overflow-wrap:anywhere }
-.amount .asset img { width:28px; height:28px }
 #math { display:flex; align-items:start; justify-content:space-between; gap:8px; padding-top:14px; border-top:1px solid var(--line); font-size:13px; color:var(--muted) }
 #math span { min-width:0; overflow-wrap:anywhere }
 #math b { display:block }
@@ -116,7 +115,6 @@ details[open] summary .icon { rotate:180deg }
 table { width:100%; border-collapse:collapse; text-align:left }
 th { padding:0 12px 10px; border-bottom:1px solid var(--ink); font-size:13px; font-weight:600; color:var(--muted); white-space:nowrap; vertical-align:bottom }
 th .asset { gap:5px; font:inherit; vertical-align:bottom }
-th .asset img { width:16px; height:16px }
 td { height:52px; padding:7px 12px; border-bottom:1px solid var(--line); overflow-wrap:anywhere }
 :is(th,td):first-child { padding-left:0; width:128px }
 :is(th,td):last-child { padding-right:0 }
