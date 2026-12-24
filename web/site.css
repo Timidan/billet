@@ -38,7 +38,8 @@ main>section+section,main>.wrap+section { margin-top:clamp(52px,6vw,104px) }
 
 /* The money picture */
 .instrument { position:relative }
-.rail { display:block; width:100%; height:clamp(150px,min(17vw,27vh),300px) }
+:root { --rail:clamp(150px,min(17vw,27vh),300px) }
+.rail { display:block; width:100%; height:var(--rail) }
 .bar { position:relative; display:flex; height:8px; background:var(--line) }
 .bar span { flex:0 0 0 }
 .pub { background:var(--ink) }
@@ -62,6 +63,8 @@ main>section+section,main>.wrap+section { margin-top:clamp(52px,6vw,104px) }
 
 /* Home */
 .hero { padding-top:clamp(24px,4.6vh,64px) }
+/* Hold the picture's place until it is drawn. */
+.hero #picture { min-height:calc(var(--rail) + 100px) }
 .intro { display:grid; grid-template-columns:1.35fr 1fr; gap:5%; align-items:end; margin-bottom:clamp(12px,2.4vh,34px) }
 .hero h1 { font-size:clamp(35px,5vw,86px); line-height:1.01; margin-left:-.045em }
 .intro p { font-size:clamp(16px,1.25vw,20px); color:var(--soft); margin-bottom:18px; max-width:46ch }
@@ -107,7 +110,7 @@ main>section+section,main>.wrap+section { margin-top:clamp(52px,6vw,104px) }
 .split { display:grid; grid-template-columns:minmax(0,6fr) minmax(0,7fr); gap:clamp(28px,4.5vw,90px); margin-top:clamp(20px,2.6vw,40px); align-items:start }
 .live { position:sticky; top:20px }
 .live #story { margin-top:20px; padding-top:16px; border-top:1px solid var(--line) }
-.live .rail { height:clamp(110px,15vw,230px) }
+.live { --rail:clamp(110px,15vw,230px) }
 input { min-width:0; min-height:46px; border:1px solid #928f86; border-radius:4px; background:#fff; padding:8px 12px; max-width:100% }
 input:hover { border-color:var(--ink) }
 /* The ring sits on the field's own border. Further out it covers the words beside it. */
@@ -125,6 +128,7 @@ input[aria-invalid=true] { border-color:var(--accent); box-shadow:inset 0 0 0 1p
 .target { gap:8px 6px }
 .target:only-child button { display:none }
 #targets>.line+.line { border-top:1px solid var(--line) }
+#targets:empty { min-height:71px }
 #targets button { margin-left:auto; font-size:14px }
 .ways { display:grid; grid-template-columns:1fr 1fr; gap:clamp(28px,6vw,110px); padding-top:clamp(24px,3vw,44px); border-top:1px solid var(--ink) }
 .ways h2 { font-size:24px }
@@ -192,12 +196,14 @@ dialog .row { margin-top:20px }
   .try { display:block }
   .try .row { margin-top:14px }
 }
+@media(max-width:480px) { #targets:empty { min-height:125px } }
 @media(max-width:740px) {
   .hero { padding-top:18px }
   .intro,.why { display:block }
   .intro p { margin:10px 0 14px }
   .why p+p { margin-top:14px }
-  .rail,.live .rail { height:clamp(96px,27vw,170px) }
+  :root,.live { --rail:clamp(96px,27vw,170px) }
+  .hero #story { min-height:71px }
   .how { grid-template-columns:1fr; gap:36px }
   .how svg { max-width:420px }
   .example { display:block }

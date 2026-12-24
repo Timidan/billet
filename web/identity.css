@@ -50,4 +50,6 @@
   .top nav { order:1; flex-basis:100%; gap:24px; justify-content:start }
 }
 @media(max-width:360px) { .top nav { gap:10px } .top nav a { font-size:13.5px } }
+/* Keeps the footer from jumping while a page loads */
+@media screen { main { min-height:100vh } }
 @media print { .top nav,.foot { display:none } }
