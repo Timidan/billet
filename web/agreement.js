@@ -42,8 +42,8 @@ function next(status) {
 }
 
 function table(rows) {
-  $('tbody').innerHTML = rows.map(({ label, note, payer, at, amount, partner, proof, off, invoice, refundable }) => `<tr${off ? ' class="off"' : ''}>
-    <td>${label}<small>${note ?? when(at)}${payer ? ' from ' + escape(short(payer)) : ''}</small></td><td data-name="Paid">${amount === null ? '' : fmt(amount)}</td><td data-name="Commission">${partner ? fmt(partner) : partner === 0n ? '0' : ''}</td>
+  $('tbody').innerHTML = rows.map(({ type, label, note, payer, at, amount, partner, proof, off, invoice, refundable }) => `<tr${off ? ' class="off"' : ''}>
+    <td>${label}<small>${note ?? when(at)}${payer ? ' from ' + escape(short(payer)) : ''}</small></td><td data-name="${type === 'sale' ? 'Paid' : 'Amount'}">${amount === null ? '' : fmt(amount)}</td><td data-name="Commission">${partner ? fmt(partner) : partner === 0n ? '0' : ''}</td>
     <td>${proof}${refundable ? ` <button class="link" data-refund="${invoice}">Refund</button>` : ''}</td></tr>`).join('') ||
     '<tr><td colspan="4">No sales yet.</td></tr>';
 }
@@ -123,7 +123,7 @@ async function showLive(id) {
     $('#until').textContent = `${ended ? 'The deadline was' : 'The deadline is'} ${when(status.deadline)}.`;
     const waiting = pendingOn(id);
     if (waiting) {
-      story(`${doing(waiting.what)} isn’t confirmed yet.`, 'Stellar stopped answering after it was sent, so it may have gone through. Check before you do anything else here.');
+      story(`${doing(waiting.what)} isn’t confirmed yet.`, 'This page hasn’t seen the result yet. It may have gone through, so check before you do anything else here.');
       $('#act').innerHTML = '<button class="button primary" data-do="check">Check again</button>';
       $('#more').innerHTML = '';
       return table(rows());

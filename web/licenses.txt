@@ -1,6 +1,7 @@
 Licences and sources for the libraries, logo and fonts served with this site.
 
 stellar.svg: the short logo from the Stellar Design System, https://github.com/stellar/stellar-design-system, Apache License 2.0.
+agreement.wasm: built from Billet’s contracts/retro with soroban-sdk 30.0.0, https://github.com/stellar/rs-soroban-sdk, Apache License 2.0.
 usdc.svg: from Circle’s brand kit, https://www.circle.com/pressroom. USDC is a trademark of Circle Internet Group, Inc. and/or its affiliates.
 fragment.woff2 and schibsted.woff2: SIL Open Font License 1.1. The full texts are in fragment-OFL.txt and schibsted-OFL.txt.
 

@@ -26,7 +26,7 @@ export function createRail(canvas, surface) {
 
   function draw(now) {
     frame = 0;
-    if (!width || !height) return;
+    if (!width || !height || !current) return;
     const progress = reduced.matches ? 1 : Math.min(1, (now - start) / 760);
     lift += ((hover && !reduced.matches ? 1 : 0) - lift) * .2;
     if (lift < .002 || reduced.matches) lift = 0;

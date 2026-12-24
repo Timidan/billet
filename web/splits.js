@@ -418,7 +418,7 @@ async function statement(id) {
     ${lines('Receipts · ' + counts, ['Invoice', 'Deposit ID', 'Current assignment', 'Transaction', 'Amount'], receipts)}
     ${lines('Partner payouts', ['Recipient', 'Payment', 'Transaction', 'Amount'], payouts)}`,
     `<p>Anyone can trigger the split, including partial, unmatched and excess payments. Reassignment only changes the books. Refunds are separate.</p>
-     <a class="download primary" download href="api/statements/${encodeURIComponent(b.event_id)}.csv">Download CSV</a>`);
+     <a class="download primary" download="billet-statement-${b.number}.csv" href="api/statements/${encodeURIComponent(b.event_id)}.csv">Download CSV</a>`);
 }
 
 // Compare only distinct invoice IDs actually present in equal transfers.
