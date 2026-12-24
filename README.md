@@ -92,4 +92,4 @@ cargo test --locked --workspace
 pnpm build
 ```
 
-`pnpm build` writes a static site to `dist/`. [AGENTS.md](AGENTS.md) covers contract builds.
+The contract tests need Rust 1.91 or newer, and were run on 1.97.1. `pnpm build` writes a static site to `dist/`. [AGENTS.md](AGENTS.md) covers contract builds.

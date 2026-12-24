@@ -2,7 +2,7 @@
 
 For an 80/20 agreement with no target, a seller can use one shared treasury for every invoice. This was the first version of Billet. It is a separate contract and a local ledger, linked from the footer as **Fixed splits**.
 
-Run `pnpm start` for the read-only replay. The links below use its address.
+The links below open its read-only replay on the live site. `pnpm start` serves the same pages from your computer.
 
 ## Compare fixed-share invoices
 
@@ -14,11 +14,11 @@ One partner’s wallet pays three invoices for 100 test USDC each. The sender, a
 | [b70beb…af9e2a](https://stellar.expert/explorer/testnet/tx/b70bebe433d853b3a85164782957caa275160c2431a4b0b653cb3060d1af9e2a) | 2 | INV-0002 | 100.00 |
 | [6632d5…6f5caa](https://stellar.expert/explorer/testnet/tx/6632d5903fafdcc3d71cbd282ec9c91d69f864684cb150150c51a90f716f5caa) | 3 | INV-0003 | 100.00 |
 
-Open [the invoice ledger](http://127.0.0.1:3000/splits.html). Choose **Compare deposits**, then **Reveal invoice IDs**. Open **Latest statement** to trace all eight deposits through the first split. Select a reference to inspect the invoice or download the CSV for the whole batch.
+Open [the invoice ledger](https://billet-app.vercel.app/splits.html). Choose **Compare deposits**, then **Reveal invoice IDs**. Open **Latest statement** to trace all eight deposits through the first split. Select a reference to inspect the invoice or download the CSV for the whole batch.
 
 The preview rebuilds 1,000 synthetic invoices, replays the [recorded Testnet events](../scripts/testnet-example.json) in memory and checks them against the saved snapshot. Once installed, it works offline with no wallet or signing key. Explorer links need internet access.
 
-Open [Testnet activity](http://127.0.0.1:3000/splits.html?view=activity) to inspect the contracts and transactions on Stellar Expert. **Connect wallet** uses Varial (formerly Freighter) on Stellar Testnet to match your public address against deposits and payouts in this ledger. Matching happens in the browser. It requests no signature and sends no funds.
+Open [Testnet activity](https://billet-app.vercel.app/splits.html?view=activity) to inspect the contracts and transactions on Stellar Expert. **Connect wallet** uses Varial (formerly Freighter) on Stellar Testnet to match your public address against deposits and payouts in this ledger. Matching happens in the browser. It requests no signature and sends no funds.
 
 ### Follow the first fixed-share settlement
 
