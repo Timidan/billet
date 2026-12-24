@@ -26,7 +26,7 @@ Open http://127.0.0.1:3000.
 
 - The partner's total is the current rate on all sales so far, and never goes down.
 - The seller gets what they could keep if the next sale landed exactly on a target.
-- The rest is set aside. It pays the bonus, or returns to the seller after the deadline.
+- The rest is set aside. It pays the bonus, or goes back to the seller once it isn't needed, such as after the deadline.
 
 [More on sales, refunds and deadlines](docs/agreements.md).
 
@@ -34,14 +34,14 @@ Open http://127.0.0.1:3000.
 
 | Agreement | What happened |
 | --- | --- |
-| [CC7NGW…2I7BY](https://stellar.expert/explorer/testnet/contract/CC7NGWAUF5PAXZIBY3YXCPVVG7YYENDUQUAD7ACVMLNKZTCD5WU2I7BY) | [A sale of 10 paid the partner 101](https://stellar.expert/explorer/testnet/tx/89aca17baa4bf71493841278a8598dc83553c5d57db47c6b4bc35666196c42b6) |
-| [CALLCQ…BQIWW](https://stellar.expert/explorer/testnet/contract/CALLCQO4N3SDRPTZ3Y4LTRBMTIAUCAGOB6RLGI3YIG6ODU4EJMSBQIWW) | [A missed deadline returned 91](https://stellar.expert/explorer/testnet/tx/d78257f44bb4f04f284d4b5b8b26eb0a4e0f0d7846235fe8010323fb0ae49493) |
-| [CD2LQ6…M2LWAZ](https://stellar.expert/explorer/testnet/contract/CD2LQ6D7J7LEHFUALGZUVVQD3L3MSDAX6ZLTTY4QO36UFBR67PM2LWAZ) | [A 990 sale was refunded](https://stellar.expert/explorer/testnet/tx/211c8f2de2733f31bdca6bc9f44ef46a65001f4b79fdd1a800992cd2fe2b656b) |
-| [CD646V…EOBIO](https://stellar.expert/explorer/testnet/contract/CD646VR3L72PFMYASVNLDF57HHGXYPXRV22OABAGAZSTIKT4YT3EOBIO) | [A card sale was paid in by the seller](https://stellar.expert/explorer/testnet/tx/9c38feb1ead3d05ee7a645dde33705beb9bd553f734107c3b0cc426ea30db04a) |
-| [CAD2CV…4IWU5X](https://stellar.expert/explorer/testnet/contract/CAD2CVUOCUV56COBA2TZZZL2LRHNU5X2SUL74EIBJY3HF3S5VR4IWU5X) | [The last of four rates was reached](https://stellar.expert/explorer/testnet/tx/19889fe14973697ba84cac58c58ed28dd0797a82b73245abeb1492558f7a89fb) |
-| [CDQUVJ…IFTTPN](https://stellar.expert/explorer/testnet/contract/CDQUVJGF5RNEP7OUTPQPCMSZVNQMVR3YZOFA4V4L3IZUNAMOHGIFTTPN) | [A waiting payout was claimed](https://stellar.expert/explorer/testnet/tx/3b68e79154df5729554efbbd5c576728be76e6de14fe91e8d25514fd5077b26a) |
+| [CBXFZS…BIK5KU](https://stellar.expert/explorer/testnet/contract/CBXFZSA6UGOAZ3ICTYMOACRG25RTS3T7MLZHWOJCRFQQM5PTIABIK5KU) | [A sale of 10 paid the partner 101](https://stellar.expert/explorer/testnet/tx/9938bbace04d012ed85ebd7c0ffd8be9a882e81f51afd99091af30cf62d1ca2e) |
+| [CCEEO6…6MHJ2V](https://stellar.expert/explorer/testnet/contract/CCEEO6QH7WICZ7URGQHY6M6WIX3EDI42N74DMVTQB5655H6OSN6MHJ2V) | [A missed deadline returned 91](https://stellar.expert/explorer/testnet/tx/3353f38975a3a82c267b1c3afca0c430829cf6260c2bb90f700f5eb462e21677) |
+| [CA6JYR…JVAN4O](https://stellar.expert/explorer/testnet/contract/CA6JYREQDTCF4EGLMPV7AVCXF35ZAZTKDZUSJBD7LIR67VHDYWJVAN4O) | [A 990 sale was refunded](https://stellar.expert/explorer/testnet/tx/2442d80babdd9bf00f4e209f758810f3910fb2307ba7196072c0634fa0f0e116) |
+| [CB73RO…KBRM63](https://stellar.expert/explorer/testnet/contract/CB73RO57FTG5KN5HXHV2CQZ4DNXSDFZVE22Z4KWX43JGWS5WRUKBRM63) | [A card sale was paid in by the seller](https://stellar.expert/explorer/testnet/tx/024bb15cb19ea5c1d556f49d57a240e0888dfb520eca7ffcd84de450e66a94ea) |
+| [CBRJH4…J3T6AH](https://stellar.expert/explorer/testnet/contract/CBRJH42VFDGDT6SCNXB44RKQUVEC2SDWLU3MKQYKVCMKZLHDF2J3T6AH) | [The last of four rates was reached](https://stellar.expert/explorer/testnet/tx/6771720b8241a29e5e59f221a7900cc8b602373aab98747c78eb2be0ee8db9db) |
+| [CDVM7M…O3F27X](https://stellar.expert/explorer/testnet/contract/CDVM7M3DWQM6ZCL55WYNFQPYYFSC57EOYRSNSY5WTTCKXPDSH6O3F27X) | [A waiting payout was claimed](https://stellar.expert/explorer/testnet/tx/6b64469d5b87a6d08dd1e84dfee3bf360202a3fd0f690400ffcee91e838e515c) |
 
-`pnpm verify:agreements` checks all six against Stellar's history.
+[One small contract](https://stellar.expert/explorer/testnet/contract/CBEIQWM7FCQQTEIX7P6TO4PT75REQ46NRECM4HL4OUDQ4O5IABRKAVI4) created all six. It has no owner, and the address of each agreement shows that Billet's code has run there from the start. `pnpm verify:agreements` checks this and every recorded transaction against Stellar's history.
 
 ## Limits
 

@@ -11,11 +11,14 @@ export const usdc = issuer => new Asset('USDC', issuer);
 export const tokenOf = issuer => usdc(issuer).contractId(passphrase);
 export const server = new sdk.rpc.Server('https://soroban-testnet.stellar.org', { timeout:15000 });
 export const unit = 10_000_000n;
+// This contract creates every agreement. AGENTS.md says how to put it back after a Testnet reset.
+export const factory = { id:'CBEIQWM7FCQQTEIX7P6TO4PT75REQ46NRECM4HL4OUDQ4O5IABRKAVI4', created:'c6da6762443d02d15b436bb6cc0a5deb4a6825c337f7e5264811981ae08d3dc3' };
 
 const wait = ms => new Promise(done => setTimeout(done, ms));
 const hex = bytes => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
 const unhex = text => Uint8Array.from(text.match(/../g), b => parseInt(b, 16));
 export const sha256 = bytes => hex(sdk.hash(bytes));
+const networkId = sdk.hash(new TextEncoder().encode(passphrase));
 const base64 = bytes => btoa(String.fromCharCode(...bytes));
 const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
 const address = id => new Address(id).toScVal();
@@ -39,7 +42,8 @@ function explain(error) {
   if (error instanceof ChainError) return error;
   const text = String(error?.message ?? error);
   const code = /Error\(Contract, #(\d+)\)/.exec(text)?.[1];
-  const reason = reasons[code] ?? (/Error\(Auth|InvalidAction/.test(text) ? 'The contract refused this. Check that the link and wallet belong to this agreement.' : null);
+  const reason = reasons[code] ?? (/Error\(Auth|InvalidAction/.test(text) ? 'The contract refused this. Check that the link and wallet belong to this agreement.' :
+    /MissingValue/.test(text) ? 'Stellar can’t find Billet’s contract. Try again in a moment. If that doesn’t help, Testnet was reset and this site has to be set up again.' : null);
   return reason ? new ChainError(reason, { cause:error }) : new BusyError(busy, { cause:error });
 }
 
@@ -149,7 +153,7 @@ export async function wallets(ids, asset) {
 // The approval binds the network, agreement, invoice number, payer (or anyone), amount and deadline.
 function approvalBytes({ id, deadline }, { invoice, amount, payer }) {
   return xdr.ScVal.scvVec([
-    nativeToScVal('billet_v2', { type:'symbol' }), xdr.ScVal.scvBytes(sdk.hash(new TextEncoder().encode(passphrase))),
+    nativeToScVal('billet_v2', { type:'symbol' }), xdr.ScVal.scvBytes(networkId),
     address(id), u64(invoice), payer ? address(payer) : xdr.ScVal.scvVoid(), i128(amount), u64(deadline),
   ]).toXdr();
 }
@@ -159,12 +163,25 @@ export function approved(signer, deal, bill) {
   catch { return false; }
 }
 
+// Names and what a sale is for aren't on Stellar. The approval key signs them under a tag of
+// their own, so a changed name is caught and this signature can never approve a payment.
+function nameBytes(id, invoice, names) {
+  return xdr.ScVal.scvVec([
+    nativeToScVal('billet_names', { type:'symbol' }), xdr.ScVal.scvBytes(networkId),
+    address(id), u64(invoice), ...names.map(name => nativeToScVal(name, { type:'string' })),
+  ]).toXdr();
+}
+export const signNames = (secret, id, invoice, names) => base64(Keypair.fromSecret(secret).sign(nameBytes(id, invoice, names)));
+export function namesSigned(signer, id, invoice, names, signature) {
+  try { return Keypair.fromPublicKey(signer).verify(nameBytes(id, invoice, names), bytes(signature)); }
+  catch { return false; }
+}
+
 export const operations = {
-  deploy: (seller, { signer, partner, token, levels, deadline, wasmHash }) => Operation.createCustomContract({
-    address:new Address(seller), wasmHash:unhex(wasmHash),
-    constructorArgs:[address(seller), xdr.ScVal.scvBytes(StrKey.decodeEd25519PublicKey(signer)), address(partner), address(token),
-      xdr.ScVal.scvVec(levels.map(({ min, bps }) => struct({ bps:nativeToScVal(Number(bps), { type:'u32' }), min:i128(min) }))), u64(deadline)],
-  }),
+  deploy: (seller, { signer, partner, token, levels, deadline, wasmHash }) => new Contract(factory.id).call('create',
+    xdr.ScVal.scvBytes(unhex(wasmHash)), address(seller), address(partner), address(token),
+    xdr.ScVal.scvVec(levels.map(({ min, bps }) => struct({ bps:nativeToScVal(Number(bps), { type:'u32' }), min:i128(min) }))), u64(deadline),
+    xdr.ScVal.scvBytes(StrKey.decodeEd25519PublicKey(signer))),
   pay: (id, payer, { invoice, amount, payer:only, signature }) => new Contract(id).call('pay', address(payer),
     address(sdk.encodeMuxedContractAddress(id, String(invoice))), i128(amount), xdr.ScVal.scvBool(Boolean(only)), xdr.ScVal.scvBytes(bytes(signature))),
   refund: (id, invoice) => new Contract(id).call('refund', u64(invoice)),
@@ -173,6 +190,15 @@ export const operations = {
   setSigner: (id, signer) => new Contract(id).call('set_signer', xdr.ScVal.scvBytes(StrKey.decodeEd25519PublicKey(signer))),
   trust: asset => Operation.changeTrust({ asset }),
 };
+
+// An agreement's address comes from its code and terms, but not the approval key, which can change.
+// Only the factory can create a contract there, so whatever is there has run that code from the start.
+export function agreementId(seller, terms) {
+  const { args } = operations.deploy(seller, terms).body.value.hostFunction.value;
+  const contractIdPreimage = xdr.ContractIdPreimage.contractIdPreimageFromAddress(new xdr.ContractIdPreimageFromAddress({
+    address:new Address(factory.id).toScAddress(), salt:sdk.hash(xdr.ScVal.scvVec(args.slice(0, -1)).toXdr()) }));
+  return StrKey.encodeContract(sdk.hash(xdr.HashIdPreimage.envelopeTypeContractId(new xdr.HashIdPreimageContractId({ networkId, contractIdPreimage })).toXdr()));
+}
 
 // Contract code is shared. Only the first agreement after a Testnet reset has to upload it.
 export async function ensureCode(wallet, wasm, note = () => {}) {
@@ -189,42 +215,49 @@ export async function ensureCode(wallet, wasm, note = () => {}) {
 export const native = raw => scValToNative(typeof raw === 'string' ? xdr.ScVal.fromXdr(raw, 'base64') : raw);
 // Contract values with plain field types: numbers for time, a G address for the approval key.
 export const readStatus = s => ({ ...s, signer:StrKey.encodeEd25519PublicKey(s.signer), deadline:Number(s.deadline), last_invoice:Number(s.last_invoice) });
-const storageKey = (...parts) => xdr.ScVal.scvVec([nativeToScVal(parts[0], { type:'symbol' }), ...parts.slice(1).map(u64)]);
-const recordKey = (id, n) => xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({ contract:new Address(id).toScAddress(),
-  key:storageKey('Sale', n), durability:xdr.ContractDataDurability.persistent }));
+const recordKey = (id, name, of) => xdr.LedgerKey.contractData(new xdr.LedgerKeyContractData({ contract:new Address(id).toScAddress(),
+  key:xdr.ScVal.scvVec([nativeToScVal(name, { type:'symbol' }), of]), durability:xdr.ContractDataDurability.persistent }));
 
-// Read the agreement straight from the contract's storage. The code must be
-// Billet's own, so a look-alike contract can't pass for an agreement.
-export async function readAgreement(id, wasmHash, full = true) {
+// Read the agreement straight from the contract's storage. It must run Billet's code. Its address must
+// match too, or anyone could store made-up figures and then switch to Billet's code.
+// `wanted` is true for every sale, one invoice number, or false for just the terms and totals.
+export async function readAgreement(id, wasmHash, wanted = true) {
   if (!StrKey.isValidContract(id ?? '')) throw new ChainError('This agreement link is incomplete. Ask for the full link.');
   try {
     const { entries } = await again(() => server.getLedgerEntries(new Contract(id).getFootprint()));
     const instance = entries[0]?.val.contractData.val.instance;
     if (!instance) throw new ChainError('No agreement here. Stellar resets Testnet now and then, which clears old agreements.');
     const code = instance.executable.wasmHash?.value;
-    if (!code || hex(code) !== wasmHash) throw new ChainError('This contract isn’t the Billet version used by this site, so its numbers can’t be trusted here.');
+    if (!code || hex(code) !== wasmHash) throw new ChainError('This contract isn’t the Billet version used by this site, so its numbers can’t be trusted here. Agreements made with an earlier version of Billet don’t open here.');
     const status = readStatus(scValToNative(instance.storage.find(({ key }) => scValToNative(key)[0] === 'Status').val));
-    if (!full) return { id, status };
-    const [token, sales] = await Promise.all([readToken(status.token), readSales(id, status.last_invoice)]);
+    if (agreementId(status.seller, { ...status, wasmHash }) !== id) throw new ChainError('This agreement wasn’t made with this version of Billet, so it can’t be trusted.');
+    if (!wanted) return { id, status };
+    const [token, sales] = await Promise.all([readToken(status.token, id), readSales(id, status.last_invoice, wanted)]);
     return { id, status, token, sales };
   } catch (error) { throw explain(error); }
 }
 
-async function readToken(id) {
-  const { entries } = await again(() => server.getLedgerEntries(new Contract(id).getFootprint()));
-  const instance = entries[0]?.val.contractData.val.instance;
-  const name = instance?.storage?.map(({ key, val }) => [scValToNative(key), val]).find(([key]) => key === 'METADATA');
+async function readToken(id, holder) {
+  const { entries } = StrKey.isValidContract(id) ? await again(() => server.getLedgerEntries(new Contract(id).getFootprint(), recordKey(id, 'Balance', address(holder)))) : { entries:[] };
+  const values = entries.map(({ val }) => val.contractData.val), balance = values.find(val => !val.instance);
+  const name = values.find(val => val.instance)?.instance.storage?.map(({ key, val }) => [scValToNative(key), val]).find(([key]) => key === 'METADATA');
   const [code, issuer] = name ? scValToNative(name[1]).name.split(':') : [];
   // Only a genuine Stellar asset has this address, whatever the contract calls itself.
-  if (!issuer || new Asset(code, issuer).contractId(passphrase) !== id) throw new ChainError('This agreement uses a token Billet doesn’t know.');
+  if (!issuer || code !== 'USDC' || new Asset(code, issuer).contractId(passphrase) !== id) throw new ChainError('This agreement uses a token Billet doesn’t know.');
+  // The contract's figures don't show what an issuer took back, so ask the token. It has no record
+  // before the first sale, so ask the issuer's account then. A buyer should know before paying.
+  const { authorized, clawback } = balance ? scValToNative(balance) : { authorized:true, clawback:
+    (await again(() => server.getLedgerEntries(accountKey(issuer)))).entries[0]?.val.value.flags & sdk.AuthClawbackEnabledFlag };
+  if (clawback || !authorized) throw new ChainError('The issuer of this USDC has frozen this agreement’s money, or can take it back.');
   return { symbol:code, assetIssuer:issuer, networkPassphrase:passphrase };
 }
 
-// walks every invoice number. Page through it if an agreement ever has thousands.
-async function readSales(id, last) {
-  const chunks = Array.from({ length:Math.ceil(Math.min(last, 10000) / 200) }, (_, c) =>
-    Array.from({ length:Math.min(200, last - c * 200) }, (_, i) => c * 200 + i + 1));
-  const pages = await Promise.all(chunks.map(ns => again(() => server.getLedgerEntries(...ns.map(n => recordKey(id, n))))));
+// Sales are listed up to this invoice number. The seller picks the numbers, so the page says when some are higher.
+export const lastListed = 9999;
+async function readSales(id, last, wanted) {
+  const chunks = wanted !== true ? [[wanted]] : Array.from({ length:Math.ceil((Math.min(last, lastListed) + 1) / 200) }, (_, c) =>
+    Array.from({ length:Math.min(200, last + 1 - c * 200) }, (_, i) => c * 200 + i));
+  const pages = await Promise.all(chunks.map(ns => again(() => server.getLedgerEntries(...ns.map(n => recordKey(id, 'Sale', u64(n)))))));
   return pages.flatMap(({ entries }) => entries.map(({ val }) => ({ ...scValToNative(val.contractData.val),
     invoice:Number(scValToNative(val.contractData.key)[1]) }))).map(s => ({ ...s, at:Number(s.at) }))
     .sort((a, b) => a.at - b.at || a.invoice - b.invoice);

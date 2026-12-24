@@ -25,7 +25,13 @@
   <span class="net"><img src="stellar.svg" alt="" width="22" height="22">Stellar Testnet</span>
 </header>
 <main class="wrap page">
-  <h1>New agreement</h1>
+  <div class="title-row">
+    <h1>New agreement</h1>
+    <div class="row names">
+      <label>Partner’s name <input id="partner-name" maxlength="60" autocomplete="off"></label>
+      <label>Your business <input id="business" maxlength="60" autocomplete="organization"></label>
+    </div>
+  </div>
   <form id="form" class="split" novalidate>
     <div class="terms">
       <label class="line">On every sale, your partner earns <span class="field"><input name="base" inputmode="decimal" autocomplete="off" required>%</span></label>

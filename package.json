@@ -14,7 +14,7 @@
     "build": "node --experimental-sqlite scripts/build.mjs",
     "test": "node --experimental-sqlite --test server/*.test.mjs",
     "build:contract": "stellar contract build --package treasury && node scripts/check-wasm.mjs",
-    "build:agreements": "stellar contract build --package retro && node scripts/check-wasm.mjs retro",
+    "build:agreements": "stellar contract build --package retro && node scripts/check-wasm.mjs retro && stellar contract build --package factory && node scripts/check-wasm.mjs factory",
     "demo:agreements": "node --experimental-sqlite scripts/agreements.mjs",
     "verify:agreements": "node --experimental-sqlite server/agreements.mjs",
     "demo": "node --experimental-sqlite scripts/demo.mjs",

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Networks, StrKey, TransactionBuilder, xdr } from '@stellar/stellar-sdk';
-import { approved, native, operations, readStatus, tokenOf } from '../web/chain.js';
+import { agreementId, approved, factory, native, operations, readStatus, sha256, tokenOf } from '../web/chain.js';
 import { close, none, refund, sell } from '../web/commission.js';
 import { isMain } from './main.mjs';
 import { retryTransient } from './stellar.mjs';
@@ -33,6 +33,7 @@ export function replayAgreements(proof) {
     const { name, id, partner, deadline, deployment } = deal;
     const levels = deal.levels.map(({ min, bps }) => ({ min:BigInt(min), bps }));
     once(deployment);
+    assert.equal(agreementId(seller, { signer, partner, token, levels, deadline, wasmHash }), id, 'Not at the address its code and terms give');
     let totals = none, seller_owed = 0n, partner_owed = 0n, last_invoice = 0, closed = false, ledger = 0, surplus = 0n;
     const sales = new Map();
     const steps = deal.steps.map(step => {
@@ -76,13 +77,13 @@ export function replayAgreements(proof) {
         expected.push(['refund', BigInt(invoice), payer, amount]);
         totals = refund(before, amount);
       } else if (kind === 'close') {
-        assert.ok(at >= deadline && amount === before.held);
+        assert.ok(at >= deadline && amount === before.held && payer === undefined && invoice === undefined);
         closed = true;
         totals = close(before);
         seller_owed += payout(seller, amount);
         expected.push(['closed', undefined, undefined, amount]);
       } else if (kind === 'claim') {
-        assert.ok(payer === partner && amount === partner_owed && amount > 0n);
+        assert.ok(payer === partner && amount === partner_owed && amount > 0n && invoice === undefined);
         move(id, partner, amount);
         partner_owed = 0n;
       } else {
@@ -92,9 +93,9 @@ export function replayAgreements(proof) {
       }
       assert.deepEqual(transfers, [], 'Transfers differ from the agreement');
       const status = { seller, signer, partner, token, levels, deadline, ...totals, seller_owed, partner_owed, last_invoice, closed };
-      const last = kind === 'direct' ? null : records.pop();
-      if (last) {
-        assert.equal(last[0], 'status');
+      if (kind !== 'direct') {
+        const last = records.pop();
+        assert.equal(last?.[0], 'status', 'No contract status for this step');
         assert.deepEqual(readStatus(last[3]), status, 'Contract status differs from the money rule');
       }
       assert.deepEqual(records, expected, 'Contract events differ from the signed sales');
@@ -119,37 +120,40 @@ function resultHash(returnValue, rows) {
   return createHash('sha256').update(output.toXdr()).digest('hex');
 }
 
+async function fromHistory(hash, returnValue, events = []) {
+  const response = await retryTransient(() => fetch('https://horizon-testnet.stellar.org/transactions/' + hash,
+    { signal: AbortSignal.timeout(20000) }));
+  assert.ok(response.ok, 'Testnet history unavailable for ' + hash + '. Use --offline for the saved replay.');
+  const tx = await response.json();
+  const envelope = TransactionBuilder.fromXDR(tx.envelope_xdr, Networks.TESTNET);
+  assert.equal(Buffer.from(envelope.hash()).toString('hex'), hash);
+  assert.equal(tx.successful, true);
+  assert.equal(envelope.operations.length, 1);
+  const result = xdr.TransactionResult.fromXdr(tx.result_xdr, 'base64').result;
+  assert.equal(result.type, 'txSuccess');
+  const call = result.value[0].tr.value;
+  assert.equal(call.type, 'invokeHostFunctionSuccess');
+  assert.equal(Buffer.from(call.value.value).toString('hex'), resultHash(returnValue, events),
+    'Contract output differs from the Testnet result for ' + hash);
+  return { tx, func:envelope.operations[0].func };
+}
+
 async function checkHistory(proof) {
+  const contract = id => xdr.ScVal.scvAddress(xdr.ScAddress.scAddressTypeContract(new xdr.ContractId(StrKey.decodeContract(id))));
+  // The factory was created with this repository's code, which has no way to replace itself.
+  const { func } = await fromHistory(factory.created, contract(factory.id));
+  assert.equal(Buffer.from(func.value.executable.wasmHash.value).toString('hex'),
+    sha256(readFileSync(new URL('../contracts/factory/prebuilt/factory.wasm', import.meta.url))), 'The factory runs different code');
+  const { seller, signer, token, wasmHash } = proof;
   for (const deal of proof.deals) {
-    for (const step of [null, ...deal.steps]) {
-      const hash = step?.hash ?? deal.deployment;
-      const response = await retryTransient(() => fetch('https://horizon-testnet.stellar.org/transactions/' + hash,
-        { signal: AbortSignal.timeout(20000) }));
-      assert.ok(response.ok, 'Testnet history unavailable for ' + hash + '. Use --offline for the saved replay.');
-      const tx = await response.json();
-      const envelope = TransactionBuilder.fromXDR(tx.envelope_xdr, Networks.TESTNET);
-      assert.equal(Buffer.from(envelope.hash()).toString('hex'), hash);
-      assert.equal(tx.successful, true);
-      assert.equal(envelope.operations.length, 1);
-      const result = xdr.TransactionResult.fromXdr(tx.result_xdr, 'base64').result;
-      assert.equal(result.type, 'txSuccess');
-      const call = result.value[0].tr.value;
-      assert.equal(call.type, 'invokeHostFunctionSuccess');
-      if (step) {
-        assert.equal(tx.ledger, step.ledger);
-        assert.equal(Date.parse(tx.created_at) / 1000, step.at);
-      } else {
-        // The deployed code and terms are the ones this repository describes.
-        const args = op => op.func.value.constructorArgs.map(value => value.toXdr('base64'));
-        const expected = operations.deploy(proof.seller, { ...proof, ...deal });
-        const creation = envelope.operations[0];
-        assert.equal(Buffer.from(creation.func.value.executable.wasmHash.value).toString('hex'), proof.wasmHash);
-        assert.deepEqual(args(creation), args({ func:expected.body.value.hostFunction }), 'Deployed terms differ');
-      }
-      const value = step ? xdr.ScVal.scvVoid() : xdr.ScVal.scvAddress(xdr.ScAddress.scAddressTypeContract(
-        new xdr.ContractId(StrKey.decodeContract(deal.id))));
-      assert.equal(Buffer.from(call.value.value).toString('hex'), resultHash(value, step?.events ?? []),
-        'Contract output differs from the Testnet result for ' + hash);
+    // The deployed code and terms are the ones this repository describes.
+    const { func } = await fromHistory(deal.deployment, contract(deal.id)), { partner, levels, deadline } = deal;
+    const expected = operations.deploy(seller, { signer, partner, token, levels, deadline, wasmHash }).body.value.hostFunction;
+    assert.equal(func.toXdr('base64'), expected.toXdr('base64'), 'Deployed code or terms differ');
+    for (const step of deal.steps) {
+      const { tx } = await fromHistory(step.hash, xdr.ScVal.scvVoid(), step.events);
+      assert.equal(tx.ledger, step.ledger);
+      assert.equal(Date.parse(tx.created_at) / 1000, step.at);
     }
   }
 }
@@ -165,5 +169,5 @@ if (isMain(import.meta.url)) {
   }
   if (!args.includes('--offline')) await checkHistory(proof);
   console.log(args.includes('--offline') ? 'Saved approvals, transfers and contract events all match the money rule.'
-    : 'Matched Testnet history too: deployed code, terms and the result of every transaction.');
+    : 'Matched Testnet history too: the factory, deployed code, terms and the result of every recorded transaction.');
 }

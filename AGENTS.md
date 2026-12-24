@@ -8,9 +8,9 @@ The app uses the [official USDC artwork](https://www.circle.com/pressroom). Chec
 
 ## Words in the interface
 
-Use you, your partner, customer, sale, set aside, target and deadline. Keep one menu on every page: How it works, Agreements, New agreement.
+Use you, your partner, customer, sale, set aside, target and deadline. Keep one menu on every page: How it works, Agreements, New agreement. The payment page has no menu, because customers open it.
 
-Run commands from the repository root with Node.js 22.13 or newer and pnpm. The repository includes both contracts' WASM and SHA-256 files.
+Run commands from the repository root with Node.js 22.13 or newer and pnpm. The repository includes all three contracts' WASM and SHA-256 files.
 
 ## Local checks
 
@@ -33,13 +33,23 @@ pnpm build:contract
 pnpm build:agreements
 (cd contracts/treasury/prebuilt && sha256sum -c treasury.wasm.sha256)
 (cd contracts/retro/prebuilt && sha256sum -c retro.wasm.sha256)
+(cd contracts/factory/prebuilt && sha256sum -c factory.wasm.sha256)
 ```
 
-The builds compare both contracts in `target/wasm32v1-none/release/` against their prebuilt bytes and checksums. Investigate any mismatch before replacing files.
+The builds compare all three contracts in `target/wasm32v1-none/release/` against their prebuilt bytes and checksums. Investigate any mismatch before replacing files.
 
 ## Agreements
 
-`pnpm start` serves the site and the read-only replays. The agreement pages talk to Testnet from the browser through `web/chain.js`, which the scripts and tests also use. `web/commission.js` must match the contract's money rule. After changing the contract, rebuild it, record a new run and replace `scripts/agreement-example.json`. See [docs/agreements.md](docs/agreements.md).
+`pnpm start` serves the site and the read-only replays. The agreement pages talk to Testnet from the browser through `web/chain.js`, which the scripts and tests also use. `web/commission.js` must match the contract's money rule. After changing the contract, rebuild it, copy the built file over `contracts/retro/prebuilt/retro.wasm`, update its `.sha256`, record a new run, replace `scripts/agreement-example.json` and the Testnet links in the README, then restart the server. See [docs/agreements.md](docs/agreements.md).
+
+`contracts/factory` creates every agreement. After a Testnet reset, or after changing the factory, create it again with a throwaway key:
+
+```sh
+stellar keys generate billet-factory --network testnet --fund --overwrite
+stellar contract deploy --wasm contracts/factory/prebuilt/factory.wasm --source billet-factory --network testnet
+```
+
+Put the address and the last transaction it prints in `factory` in `web/chain.js`, then record a new run as above. Agreements made through an earlier factory stop opening.
 
 `pnpm build` writes the static site to `dist/`.
 

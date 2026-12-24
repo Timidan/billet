@@ -1,8 +1,8 @@
-import { BusyError, ChainError, UnsureError, circleIssuer, ensureCode, friendbot, native, openTrial, operations, sdk, submit, tokenOf, usdc, wallets } from './chain.js';
+import { BusyError, ChainError, UnsureError, agreementId, circleIssuer, ensureCode, friendbot, openTrial, operations, readAgreement, sdk, submit, tokenOf, usdc, wallets } from './chain.js';
 import { none, sell } from './commission.js';
-import { escape } from './common.js';
+import { escape, saved } from './common.js';
 import { fmt, picture, termsText, titleOf, unit, units } from './picture.js';
-import { connect, contractCode, keepDeal, keepKeys, run } from './session.js';
+import { connect, contractCode, keepDeal, keepKeys, run, savedDeal } from './session.js';
 
 const $ = selector => document.querySelector(selector);
 const form = $('#form'), note = $('#message');
@@ -94,14 +94,16 @@ form.elements.deadline.value = local(Date.now() + 30 * day * 1000);
 if (query.get('example') === 'pixomi') pixomi();
 else fill(query.get('base') ?? '10', [[query.get('target') || '1,000', query.get('bonus') ?? '20']]);
 update(true);
+// A name from the past month page comes after the #, which browsers never send to a server.
+$('#partner-name').value = new URLSearchParams(location.hash.slice(1)).get('partner')?.slice(0, 60) ?? '';
+$('#business').value = saved().find(d => d.business)?.business ?? '';
 
+// A problem with the terms is already written under them, so go there.
 function checked() {
-  const terms = update();
-  if (terms.message) {
-    terms.input.focus();
-    throw new ChainError(terms.message);
-  }
-  return terms;
+  const { input } = update();
+  if (!input) return true;
+  input.focus({ preventScroll:true });
+  $('.terms').scrollIntoView({ block:'nearest' });
 }
 
 // Show each step as it happens, with the seconds it took.
@@ -127,17 +129,16 @@ function progress(names) {
     stop() { clearInterval(clock); if (list.children[current]) list.children[current].lastChild.textContent = 'Stopped'; },
   };
 }
-// Trying again makes a new agreement, so say what became of this one.
-const stopped = error => error instanceof UnsureError ? new ChainError('Stellar stopped answering before confirming your agreement. No sale was made and nothing was added to your list. Try again to make a new one.') :
-  error instanceof BusyError ? new ChainError('Stellar Testnet is busy or out of reach, so your agreement wasn’t made. Try again in a moment.') : error;
+// It's safe to try again, so say what became of this one.
+const stopped = error => error instanceof UnsureError ? new ChainError('Stellar stopped answering before confirming your agreement. No sale was made and nothing was added to your list. Try again.') :
+  error instanceof BusyError ? new ChainError('Stellar Testnet is busy or out of reach. Nothing was added to your list. Try again in a moment.') : error;
 const finish = deal => {
-  keepDeal({ title:titleOf(deal.levels), ...deal, levels:undefined });
+  keepDeal({ title:titleOf(deal.levels), partnerName:$('#partner-name').value.trim(), business:$('#business').value.trim(), ...deal, levels:undefined });
   location.href = 'agreement.html?id=' + deal.id;
 };
 
-$('#trial').onclick = () => run(note, document, async () => {
-  note.textContent = '';
-  const terms = checked();
+$('#trial').onclick = () => checked() && run(note, document, async () => {
+  const terms = read();
   const shown = progress(['Get free Testnet funds', 'Make wallets for you, your partner and a customer', 'Put the agreement on Stellar']);
   try {
     const { wasm } = await contractCode();
@@ -147,9 +148,8 @@ $('#trial').onclick = () => run(note, document, async () => {
   } catch (error) { shown.stop(); throw stopped(error); }
 });
 
-$('#own').onclick = () => run(note, document, async () => {
-  note.textContent = '';
-  const terms = checked(), partner = $('#partner').value.trim();
+$('#own').onclick = () => checked() && run(note, document, async () => {
+  const terms = read(), partner = $('#partner').value.trim();
   if (!sdk.StrKey.isValidEd25519PublicKey(partner)) {
     $('#partner').focus();
     throw new ChainError('Enter your partner’s Stellar address. It starts with G and has 56 characters.');
@@ -170,10 +170,15 @@ $('#own').onclick = () => run(note, document, async () => {
     const signer = sdk.Keypair.random();
     keepKeys([signer]);
     const { wasm } = await contractCode();
-    const wasmHash = await ensureCode(wallet, wasm);
-    const { hash, returnValue } = await submit(wallet, operations.deploy(wallet.address,
-      { ...terms, signer:signer.publicKey(), partner, token:tokenOf(circleIssuer), wasmHash }));
+    const made = { ...terms, signer:signer.publicKey(), partner, token:tokenOf(circleIssuer), wasmHash:await ensureCode(wallet, wasm) };
+    // The same terms have the same address. If an earlier try went through after all, open that one.
+    const id = agreementId(wallet.address, made);
+    const { hash } = await submit(wallet, operations.deploy(wallet.address, made)).catch(error => {
+      if (!/ExistingValue/.test(error.cause?.message)) throw error;
+      if (savedDeal(id)) throw new ChainError('You already have an agreement with this partner, these rates and this deadline. Open it from Agreements, or change the deadline to make another.');
+      return readAgreement(id, made.wasmHash, false);
+    });
     shown.step(3);
-    finish({ ...terms, id:native(returnValue), hash, role:'seller' });
+    finish({ ...terms, id, hash, role:'seller' });
   } catch (error) { shown.stop(); throw stopped(error); }
 });

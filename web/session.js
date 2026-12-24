@@ -20,9 +20,9 @@ export function keepPending(id, sent) {
 }
 
 // Two unpaid links must never share a number, so count what was handed out as well as what was paid.
-export function nextInvoice(id, last) {
-  const invoice = Math.max(last, savedDeal(id)?.issued ?? 0) + 1;
-  keepDeal({ id, issued:invoice });
+export function nextInvoice(id, last, item) {
+  const kept = savedDeal(id), invoice = Math.max(last, kept?.issued ?? 0) + 1;
+  keepDeal({ id, issued:invoice, ...item && { items:{ ...kept?.items, [invoice]:item } } });
   return invoice;
 }
 
@@ -73,9 +73,10 @@ let working = false;
 export async function run(note, root, work) {
   if (working) return;
   working = true;
-  const buttons = [...root.querySelectorAll('button,input')].filter(b => !b.disabled);
+  const from = document.activeElement, buttons = [...root.querySelectorAll('button,input')].filter(b => !b.disabled);
   buttons.forEach(b => { b.disabled = true; });
   note.classList.remove('problem');
+  note.textContent = '';
   try { return await work(); }
   catch (error) {
     if (!(error instanceof ChainError)) console.error(error);
@@ -84,17 +85,27 @@ export async function run(note, root, work) {
   } finally {
     working = false;
     buttons.forEach(b => { b.disabled = false; });
+    // Give the keyboard its place back. Not on a redrawn payment button, where a stray Space would pay again.
+    if (document.activeElement === document.body) (from?.isConnected ? from : root.querySelector(`[data-do=check],[data-refund="${from?.dataset.refund}"]`))?.focus({ preventScroll:true });
+    if (note.textContent) note.scrollIntoView({ block:'nearest' });
   }
 }
 export const isWorking = () => working;
 
-export function ask(title, lines, action) {
+// Resolves to whether the user agreed. With `fields`, a yes is what they typed.
+export function ask(title, lines, action, fields = []) {
   const dialog = document.createElement('dialog');
   dialog.innerHTML = `<form method="dialog"><h2>${escape(title)}</h2>${lines.map(line => `<p>${escape(line)}</p>`).join('')}
+    ${fields.map(([name, label, value]) => `<label>${escape(label)}<input name="${name}" value="${escape(value)}" maxlength="60" autocomplete="off"></label>`).join('')}
     <div class="row">${action ? `<button class="button primary" value="yes">${escape(action)}</button>` : ''}<button class="button" value="">${action ? 'Cancel' : 'Close'}</button></div></form>`;
+  // The second half of a double-click must not answer before anyone has read this.
+  dialog.onclick = event => { if (event.detail > 1) event.preventDefault(); };
   document.body.append(dialog);
   dialog.showModal();
-  return new Promise(done => { dialog.onclose = () => { dialog.remove(); done(dialog.returnValue === 'yes'); }; });
+  return new Promise(done => { dialog.onclose = () => {
+    dialog.remove();
+    done(dialog.returnValue === 'yes' && (!fields.length || Object.fromEntries([...new FormData(dialog.querySelector('form'))].map(([name, value]) => [name, value.trim()]))));
+  }; });
 }
 
 export async function copy(button, text) {

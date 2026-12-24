@@ -149,7 +149,7 @@ fn payout(env: &Env, asset: &TokenClient, to: &Address, amount: i128) -> i128 {
 
 #[contractimpl]
 impl Agreement {
-    /// Terms are fixed for the life of the contract.
+    /// Terms are fixed for the life of the contract, and the seller signs them.
     pub fn __constructor(
         env: Env,
         seller: Address,
@@ -159,6 +159,7 @@ impl Agreement {
         levels: Vec<Level>,
         deadline: u64,
     ) {
+        seller.require_auth();
         let this = env.current_contract_address();
         let mut valid = (1..=5).contains(&levels.len())
             && deadline > env.ledger().timestamp()

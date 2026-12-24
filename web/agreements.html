@@ -10,6 +10,7 @@
   <link rel="icon" href="icon.svg">
   <link rel="stylesheet" href="identity.css">
   <link rel="stylesheet" href="site.css">
+  <script defer src="stellar-sdk.js"></script>
   <script type="module" src="agreements.js"></script>
 </head>
 <body>
@@ -23,8 +24,10 @@
   <span class="net"><img src="stellar.svg" alt="" width="22" height="22">Stellar Testnet</span>
 </header>
 <main class="wrap page">
-  <div class="title-row"><h1>Agreements</h1><a class="button primary" href="new.html">New agreement</a></div>
-  <section id="mine" hidden><h2>In this browser</h2><div class="runs"></div></section>
+  <div class="title-row"><h1>Agreements</h1><div class="row"><a class="button" href="payouts.html">Check a past month</a><a class="button primary" href="new.html">New agreement</a></div></div>
+  <section id="mine"><h2>In this browser</h2>
+    <table hidden><thead><tr><th scope="col">Agreement</th><th scope="col">Sold</th><th scope="col">Partner got</th><th scope="col">Set aside</th><th scope="col">Deadline</th></tr></thead><tbody></tbody></table>
+    <p hidden>No agreements yet.</p></section>
   <section><h2>Recorded on Testnet</h2><div class="runs" id="runs"></div></section>
 </main>
 <footer class="foot">

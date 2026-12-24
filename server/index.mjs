@@ -171,11 +171,11 @@ export function createApp(db, config, actions) {
       const name = path === '/' ? 'index.html' : path.slice(1);
       if (req.method === 'GET' && files.has(name)) {
         const type = types[extname(name).slice(1)];
-        res.writeHead(200, { 'Content-Type': type.startsWith('text/') ? type + '; charset=utf-8' : type });
+        res.setHeader('Content-Type', type.startsWith('text/') ? type + '; charset=utf-8' : type);
         return res.end(readFileSync(files.get(name)));
       }
       if (req.method === 'GET' && path === '/recorded.json') {
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
         return res.end(recorded());
       }
       if (!path.startsWith('/api/')) return json({ error: 'Not found' }, 404);

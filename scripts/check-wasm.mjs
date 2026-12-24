@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 
-const name = isMain(import.meta.url) && process.argv[2] === 'retro' ? 'retro' : 'treasury';
+const name = isMain(import.meta.url) && process.argv[2] || 'treasury';
 const prebuilt = `contracts/${name}/prebuilt/${name}.wasm`;
 const built = `target/wasm32v1-none/release/${name}.wasm`;
 

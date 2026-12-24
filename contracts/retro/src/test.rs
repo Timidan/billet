@@ -3,7 +3,9 @@ extern crate std;
 use super::*;
 use ed25519_dalek::{Signer, SigningKey};
 use soroban_sdk::{
-    testutils::{Address as _, EnvTestConfig, IssuerFlags, Ledger, MuxedAddress as _},
+    testutils::{
+        Address as _, AuthorizedFunction, EnvTestConfig, IssuerFlags, Ledger, MuxedAddress as _,
+    },
     token::StellarAssetClient,
     vec,
 };
@@ -244,6 +246,15 @@ fn an_invoice_for_one_wallet_cannot_be_paid_by_another_and_keys_can_change() {
     assert!(d.try_pay(2, &other, 100, false, &d.sign(&key, 2, None, 100)));
     d.env.mock_auths(&[]);
     assert!(d.contract().try_set_signer(&public).is_err());
+}
+
+#[test]
+fn the_seller_signs_the_terms() {
+    let d = setup(&[(0, 1000)]);
+    let (who, what) = d.env.auths()[0].clone();
+    assert_eq!(who, d.seller);
+    // All of them, and the key that approves invoices.
+    assert!(matches!(what.function, AuthorizedFunction::Contract((_, _, args)) if args.len() == 6));
 }
 
 #[test]

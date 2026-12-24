@@ -46,6 +46,7 @@
   .top { flex-wrap:wrap; gap:0; padding:10px 0 4px; min-height:0 }
   .top .brand { font-size:25px }
   .foot .brand { flex-basis:100% }
+  .top:not(:has(nav)) { padding-bottom:10px }
   .top nav { order:1; flex-basis:100%; gap:24px; justify-content:start }
 }
 @media(max-width:360px) { .top nav { gap:10px } .top nav a { font-size:13.5px } }

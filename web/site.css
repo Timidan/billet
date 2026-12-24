@@ -18,7 +18,7 @@ button { cursor:pointer; background:none; border:0; padding:0; touch-action:mani
 .wrap { width:min(90%,1520px); margin-inline:auto }
 .page { padding-top:clamp(28px,4vw,56px) }
 .narrow { width:min(90%,640px) }
-h1 { font-size:clamp(32px,3.4vw,54px); line-height:1.06; font-weight:595; letter-spacing:-.035em; text-wrap:balance }
+h1 { font-size:clamp(32px,3.4vw,54px); line-height:1.06; font-weight:595; letter-spacing:-.035em; text-wrap:balance; overflow-wrap:anywhere }
 h2 { font-size:clamp(25px,2.3vw,38px); line-height:1.15; font-weight:595; letter-spacing:-.03em; text-wrap:balance }
 h3 { font-size:20px; line-height:1.3; font-weight:590; letter-spacing:-.015em }
 p { text-wrap:pretty }
@@ -31,7 +31,7 @@ main>section+section,main>.wrap+section { margin-top:clamp(52px,6vw,104px) }
 :is(.button,.link):disabled { opacity:.5; cursor:default }
 .link { min-height:44px; font-weight:560; text-decoration:underline; text-underline-offset:4px; text-decoration-thickness:1px }
 .link:hover { color:var(--accent) }
-.num,td,.accounting dd { font-family:var(--mono); font-variant-numeric:tabular-nums }
+.num,td { font-family:var(--mono); font-variant-numeric:tabular-nums }
 .problem { color:var(--accent); font-weight:550 }
 .problem:empty { display:none }
 .note { color:var(--muted); font-size:15px }
@@ -56,19 +56,21 @@ main>section+section,main>.wrap+section { margin-top:clamp(52px,6vw,104px) }
 .accounting dt { display:flex; align-items:center; gap:9px; font-size:clamp(14px,1.2vw,18px); font-weight:520 }
 .accounting i { height:15px; width:10px; transform:skew(-14deg); margin:0 3px }
 .accounting i.hold { border:1px solid #66615a }
-.accounting dd { font-size:clamp(24px,2.4vw,40px); line-height:1.1; letter-spacing:-.035em }
+.accounting dd { font-size:clamp(13px,1vw,16px); font-weight:520 }
+.accounting dd span { font:400 clamp(24px,2.4vw,40px)/1.1 var(--mono); letter-spacing:-.035em }
 .accounting div:last-child dd { color:var(--accent) }
-.accounting .asset { font-size:14px; gap:5px; letter-spacing:0 }
-.accounting .asset img { width:22px; height:22px }
 
 /* Home */
 .hero { padding-top:clamp(24px,4.6vh,64px) }
 .intro { display:grid; grid-template-columns:1.35fr 1fr; gap:5%; align-items:end; margin-bottom:clamp(12px,2.4vh,34px) }
 .hero h1 { font-size:clamp(35px,5vw,86px); line-height:1.01; margin-left:-.045em }
 .intro p { font-size:clamp(16px,1.25vw,20px); color:var(--soft); margin-bottom:18px; max-width:46ch }
+.intro .note { font-size:15px; margin:10px 0 0 }
 .try { display:flex; align-items:center; justify-content:space-between; gap:16px 32px; margin-top:20px; padding-top:18px; border-top:1px solid var(--line) }
 #story strong { display:block; font-size:clamp(17px,1.4vw,22px); font-weight:590; letter-spacing:-.02em; line-height:1.35 }
 #story { color:var(--soft) }
+/* The replay changes this text as it plays. Keep the buttons under it still. */
+#story.replay { min-height:6.3em }
 .dark { background:var(--ink); color:var(--paper); --accent:#ff8e68; padding:clamp(44px,5vw,84px) 0; scroll-margin-top:0 }
 .how { display:grid; grid-template-columns:repeat(3,1fr); gap:clamp(24px,4vw,72px); margin-top:clamp(26px,3vw,48px) }
 .how svg { display:block; width:100%; height:auto; margin-bottom:20px; font:13px var(--mono); fill:currentColor }
@@ -93,17 +95,20 @@ main>section+section,main>.wrap+section { margin-top:clamp(52px,6vw,104px) }
 .runs>div { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(160px,1fr) auto; gap:8px 32px; align-items:center; padding:16px 0; border-top:1px solid var(--line) }
 .runs a { font-weight:580 }
 .runs p { color:var(--muted); font-size:15px }
-.runs svg { display:block; width:100%; height:14px; background:var(--line) }
+:is(.runs,td) svg { display:block; width:100%; height:14px; background:var(--line) }
 .runs .tx { font-weight:400; font-size:15px }
 
 /* Forms and agreement pages */
 .title-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px }
+.names { gap:10px 24px }
+.names label { display:flex; align-items:center; gap:10px; font-weight:520 }
+.names input { width:11em }
 .page>section { margin-top:clamp(36px,4vw,64px) }
 .split { display:grid; grid-template-columns:minmax(0,6fr) minmax(0,7fr); gap:clamp(28px,4.5vw,90px); margin-top:clamp(20px,2.6vw,40px); align-items:start }
 .live { position:sticky; top:20px }
 .live #story { margin-top:20px; padding-top:16px; border-top:1px solid var(--line) }
 .live .rail { height:clamp(110px,15vw,230px) }
-input { min-height:46px; border:1px solid #928f86; border-radius:4px; background:#fff; padding:8px 12px; max-width:100% }
+input { min-width:0; min-height:46px; border:1px solid #928f86; border-radius:4px; background:#fff; padding:8px 12px; max-width:100% }
 input:hover { border-color:var(--ink) }
 input[aria-invalid=true] { border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent) }
 .line { display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; padding:12px 0; font-weight:520 }
@@ -122,6 +127,7 @@ input[aria-invalid=true] { border-color:var(--accent); box-shadow:inset 0 0 0 1p
 .ways p { color:var(--soft); margin:8px 0 18px; max-width:52ch }
 .ways label { display:grid; gap:6px; font-weight:520; margin-bottom:14px }
 .ways label input,.box input { width:100%; font-family:var(--mono); font-size:14px }
+#code svg { display:block; max-width:100%; height:auto }
 .steps { margin-top:16px; max-width:640px }
 .steps li { display:flex; justify-content:space-between; gap:20px; padding:13px 0; border-top:1px solid var(--line); color:var(--muted) }
 .steps .now { color:var(--ink); font-weight:580 }
@@ -131,9 +137,11 @@ input[aria-invalid=true] { border-color:var(--accent); box-shadow:inset 0 0 0 1p
 .views { display:flex; flex-wrap:wrap; gap:0 22px }
 .views button { white-space:nowrap; min-height:44px; font-weight:560; color:var(--muted) }
 .views [aria-pressed=true] { color:var(--ink); text-decoration:underline; text-decoration-color:var(--accent); text-decoration-thickness:2px; text-underline-offset:9px }
-.act { display:grid; gap:14px; padding:20px 0; margin-top:24px; border-block:1px solid var(--ink) }
-.act label { display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-weight:560 }
-.act .problem { margin:0 }
+#act:not(:empty) { margin-top:16px }
+#note:not(:empty) { margin-top:14px }
+:is(#note,#message,#story,#made,#code,.terms) { scroll-margin:16px }
+.act { display:grid; gap:14px; padding:20px 0; margin-top:20px; border-block:1px solid var(--ink) }
+.act>label { display:grid; grid-template-columns:6.3em minmax(0,1fr); align-items:center; gap:10px; font-weight:560 }
 .box { display:grid; gap:10px; padding-top:14px; border-top:1px solid var(--line) }
 .scroll { overflow-x:auto; margin-top:12px }
 table { width:100%; border-collapse:collapse; text-align:right }
@@ -146,6 +154,14 @@ td small { display:block; color:var(--muted); font-size:14px }
 /* The customer got this money back. The partner kept theirs. */
 tr.off td:nth-child(2) { text-decoration:line-through; color:var(--muted) }
 td .link { min-height:36px; font-family:var(--ui); font-size:15px }
+/* Your agreements */
+#mine table { margin-top:12px }
+#mine :is(th,td):nth-child(2) { width:34%; padding-left:clamp(16px,4vw,64px); text-align:left }
+#mine td { vertical-align:top; font-family:var(--ui); font-variant-numeric:normal }
+#mine td:first-child a { font-weight:580; overflow-wrap:anywhere }
+#mine td svg { margin-top:7px; height:10px }
+#mine td[colspan] { white-space:normal }
+#mine .problem { color:var(--accent); font-weight:560 }
 .facts { display:grid; grid-template-columns:auto 1fr; gap:8px 28px; margin-top:16px }
 .facts dt { color:var(--muted) }
 .facts dd { overflow-wrap:anywhere }
@@ -153,6 +169,7 @@ dialog { width:min(92%,480px); border:1px solid var(--line); border-radius:4px; 
 dialog::backdrop { background:rgb(28 27 24 / 48%) }
 dialog h2 { font-size:24px }
 dialog p { margin:12px 0; color:var(--soft) }
+dialog label { display:grid; gap:6px; margin-top:14px; font-weight:520 }
 dialog .row { margin-top:20px }
 .due { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin:8px 0 4px; font:400 clamp(44px,11vw,74px)/1.1 var(--mono); letter-spacing:-.04em }
 .due .asset { font-size:20px }
@@ -161,6 +178,8 @@ dialog .row { margin-top:20px }
 .receipt .big b { color:var(--accent) }
 .receipt+.row { margin-top:24px }
 .pay-ways { display:grid; justify-items:start; gap:12px; margin:22px 0 }
+#payment .lede { margin:10px 0 0; font-size:20px; overflow-wrap:anywhere }
+#payment>.facts { margin-top:26px; padding-top:20px; border-top:1px solid var(--line) }
 #message:empty { display:none }
 
 @media(max-width:900px) {
@@ -184,8 +203,15 @@ dialog .row { margin-top:20px }
   .runs>div { grid-template-columns:1fr auto; gap:6px 20px }
   .runs svg { grid-column:1/-1; order:3 }
   .button { padding-inline:16px }
-  .hero .intro .row .button,.try .button { flex:1 1 auto; padding-inline:12px; font-size:15px }
-  .accounting { flex-wrap:wrap; gap:14px 20px }
+  .hero .intro .row .button,.try .button { flex:1 1 auto; padding-inline:10px; font-size:15px }
+  .hero .intro .row { gap:10px }
+  .names,.names label { width:100% }
+  .names label { display:grid; grid-template-columns:7.6em minmax(0,1fr) }
+  .names input { width:100% }
+  #mine :is(td:nth-child(2),td:last-child) { flex:0 0 100%; width:auto; padding:0; text-align:left }
+  .accounting { flex-wrap:wrap; gap:14px 10px }
+  .accounting dd { font-size:12px }
+  .accounting dd span { font-size:21px }
   .accounting dt { white-space:nowrap }
   .accounting div:last-child { margin-left:auto }
   .marks { font-size:12px }

@@ -2,7 +2,7 @@
 :root {
   --shade:#efece4; --line:#dedfd9; --outline:#94948e; --field:#fff;
   font:15px/1.45 var(--ui); color:var(--ink); background:var(--paper);
-  font-variant-numeric:tabular-nums; -webkit-text-size-adjust:100%;
+  -webkit-text-size-adjust:100%;
 }
 *,::before,::after { box-sizing:border-box }
 body,h1,h2,p { margin:0 }

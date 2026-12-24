@@ -18,9 +18,21 @@ With 10%, then 20% from 1,000 USDC:
 
 The same rule is written once in [Rust](../contracts/retro/src/lib.rs) for the contract and once in [JavaScript](../web/commission.js) for the pages and the verifier.
 
+## Opening an agreement
+
+The seller's wallet signs the terms and the approval key. The contract refuses terms the named seller didn't sign.
+
+One small contract, the [factory](../contracts/factory/src/lib.rs), creates every agreement. It works out the address from the agreement's code and terms, and Stellar lets nobody else create a contract there. The site checks the address whenever it opens an agreement. A match means Billet's code has run there from the start, so the sales and the money set aside were never written by anyone else, including the seller. The factory has no owner, and its code can't be changed.
+
+An issuer can give itself the power to take its own token back. So the page also asks the USDC token about the agreement's money, and refuses to open an agreement if that money is frozen or could be taken back. The token has no record of the agreement before the first sale, so until then the page checks the issuer's account.
+
+The same seller and terms always give the same address, so trying again after a lost reply can't make a second agreement.
+
 ## Sales
 
-The seller approves each invoice with a key kept in their browser. The approval covers the network, agreement, invoice number, amount, deadline and, if they choose, one paying wallet. It travels in the payment link after the `#`, which browsers don't send to a server. Each number can be paid once. The page checks the approval before it shows a pay button, and the contract checks it again.
+The seller approves each invoice with a key kept in their browser. The approval covers the network, agreement, invoice number, amount and deadline. It travels in the payment link after the `#`, which browsers don't send to a server. Each number can be paid once. The page checks the approval before it shows a pay button, and the contract checks it again. An approval can also name the only wallet that may pay. Links made on the site don't.
+
+The link can also carry the seller's business name and what the sale is for. The same key signs them for that one invoice, so the page refuses a link with a changed name or item. A link without them shows the invoice number instead. They are not on Stellar, so the page says they were typed by whoever made the link and shows the seller's address.
 
 A customer pays to a `W…` address that carries the invoice number, so Stellar's own token records which invoice was paid. A transfer sent without an approval never counts as a sale. Both sides must sign to return it.
 
@@ -40,9 +52,9 @@ If a wallet can't receive USDC, its share waits in the contract for that person 
 
 ## What the site keeps
 
-The site has no backend. Agreements are read from Stellar's Testnet RPC. The contract's code must match the bundled [WASM](../contracts/retro/prebuilt/retro.wasm), so a look-alike can't pass for an agreement. Temporary wallet keys and approval keys stay in the browser's local storage. Clearing it loses them.
+The site has no backend. Agreements are read from Stellar's Testnet RPC. The contract must run the bundled [WASM](../contracts/retro/prebuilt/retro.wasm) at the address its code and terms give. Temporary wallet keys, approval keys, names and what each sale was for stay in the browser's local storage. Clearing it loses them.
 
-Every sale is stored in the contract. Transaction links come from RPC events, which Testnet keeps for about seven days. After that the page links to the contract instead. Testnet itself is reset from time to time, which clears everything.
+Every sale is stored in the contract. The page lists invoice numbers up to 9,999 and shows the total of any higher ones. Transaction links come from RPC events, which Testnet keeps for about seven days. After that the page links to the contract instead. Testnet itself is reset from time to time, which clears everything, including the factory. [AGENTS.md](../AGENTS.md) says how to put it back.
 
 The deadline is limited to 150 days on the form because stored records can only be kept alive for about six months at a time.
 
@@ -54,11 +66,11 @@ pnpm verify:agreements data/my-run.json
 BILLET_AGREEMENTS=data/my-run.json pnpm start
 ```
 
-The run uses throwaway accounts and takes several minutes, because one agreement waits for its deadline. Add `--offline` to the verifier to check only the saved signatures, transfers and contract events. Without it, the verifier also compares every transaction, the deployed code and the terms with Stellar Testnet history.
+The run uses throwaway accounts and takes several minutes, because one agreement waits for its deadline. Add `--offline` to the verifier to check only the saved signatures, transfers, contract events and agreement addresses. Without it, the verifier also compares every recorded transaction, the factory, the deployed code and the terms with Stellar Testnet history.
 
 ## Check a past month
 
-The page linked in the footer works out a partner's commission from a CSV of past sales with `date,partner,invoice,amount_usdc,status`. Use `approved`, `pending` or `refunded` for the status. It runs in the browser, sends no payments and saves nothing. **Use these rates in an agreement** fills in the new agreement form.
+The page linked from the home page and the footer works out a partner's commission from a CSV of past sales with `date,partner,invoice,amount_usdc,status`. Use `approved`, `pending` or `refunded` for the status. It runs in the browser, sends no payments and saves nothing. **Use these rates in an agreement** fills in the new agreement form, with the partner's name.
 
 ## Static build
 

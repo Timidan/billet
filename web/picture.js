@@ -21,13 +21,13 @@ export function picture(root, { names = you, label, slide } = {}) {
       ${slide ? `<input type="range" min="0" max="1000" aria-label="Sales so far">` : ''}</div>
     <ol class="marks"></ol>
     <dl class="accounting">
-      <div><dt><i class="pub"></i>${escape(names.seller)}</dt><dd></dd></div>
-      <div><dt><i class="hold"></i>Set aside</dt><dd></dd></div>
-      <div><dt><i class="dist"></i>${escape(names.partner)}</dt><dd></dd></div>
+      <div><dt><i class="pub"></i>${escape(names.seller)}</dt><dd><span></span> USDC</dd></div>
+      <div><dt><i class="hold"></i>Set aside</dt><dd><span></span> USDC</dd></div>
+      <div><dt><i class="dist"></i>${escape(names.partner)}</dt><dd><span></span> USDC</dd></div>
     </dl>`;
   const slider = root.querySelector('input');
   const paint = createRail(root.querySelector('canvas'), slider ?? root.querySelector('canvas'));
-  const bars = root.querySelectorAll('.bar span'), figures = root.querySelectorAll('dd');
+  const bars = root.querySelectorAll('.bar span'), figures = root.querySelectorAll('dd span');
   const marks = root.querySelector('.marks');
   let goal = unit, shown, timer, frame;
   if (slider) slider.oninput = () => slide(goal * BigInt(slider.value) / 1000n / unit * unit);
@@ -88,7 +88,7 @@ export function picture(root, { names = you, label, slide } = {}) {
 
 // A flat strip of the same three shares, for lists.
 export function strip({ sales, seller_total, held, partner_total }, goal = sales) {
-  const parts = [seller_total, held, partner_total].map(part => share(part > 0n ? part : 0n, goal || 1n));
+  const parts = [seller_total, held, partner_total > sales ? sales : partner_total].map(part => share(part > 0n ? part : 0n, goal || 1n));
   const fills = ['var(--ink)', 'url(#hatched)', 'var(--red)'];
   let x = 0;
   return `<svg aria-hidden="true"><defs><pattern id="hatched" width="5" height="14" patternUnits="userSpaceOnUse" patternTransform="skewX(-25)"><rect width="1.6" height="14" fill="#484641"/></pattern></defs>
@@ -97,9 +97,9 @@ export function strip({ sales, seller_total, held, partner_total }, goal = sales
 
 export function termsText([base, ...targets], partner) {
   const rises = new Intl.ListFormat('en').format(targets.map(({ min, bps }) => `${percent(bps)} at ${fmt(min)}`));
-  return `${partner} ${partner === 'You' ? 'earn' : 'earns'} ${percent(base.bps)} on every sale, rising to ${rises} USDC. The rate reached covers earlier sales too.`;
+  return `${partner} ${partner === 'You' ? 'earn' : 'earns'} ${percent(base.bps)} on every sale${rises && `, rising to ${rises} USDC. The rate reached covers earlier sales too`}.`;
 }
-export const titleOf = levels => `${percent(levels[0].bps)}, then ${levels.slice(1).map(l => percent(l.bps)).join(', ')} from ${levels.slice(1).map(l => fmt(l.min)).join(', ')} USDC`;
+export const titleOf = ([base, ...targets]) => percent(base.bps) + (targets.length ? `, then ${targets.map(l => percent(l.bps)).join(', ')} from ${targets.map(l => fmt(l.min)).join(', ')} USDC` : ' on every sale');
 
 export const explorer = (type, id) => `https://stellar.expert/explorer/testnet/${type}/${id}`;
 export const tx = (hash, text = 'Transaction') => hash ? `<a class="tx" href="${explorer('tx', hash)}" target="_blank" rel="noopener">${text}</a>` : '';

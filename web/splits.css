@@ -1,7 +1,6 @@
 :root {
   --shade:#edeae1; --outline:#969285;
   font:15px/1.45 var(--ui); color:var(--ink); background:var(--paper);
-  font-variant-numeric:tabular-nums;
 }
 * { box-sizing:border-box }
 body,h1,h2,p,dl,dd { margin:0 }
