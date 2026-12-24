@@ -2,17 +2,17 @@
 
 ## Token display
 
-Show the token logo and ticker together by the main amount in simulators, invoices and settlements. In a single-asset table, show them once in the header. Keep the ticker accessible if space calls for an icon alone. For payments match the network, code and issuer before choosing a logo. Show demo-issued assets with the test label and generic coin mark. Keep the issuer visible to payers.
+Show the token logo and ticker together by the main amount in simulators, invoices and settlements. In a single-asset table, show the ticker once in the header. Keep the ticker accessible if space calls for an icon alone. For payments match the network, code and issuer before choosing a logo. Show demo-issued assets with the test label and generic coin mark. Keep the issuer visible to payers.
 
-The app uses the [official USDC artwork](https://www.circle.com/pressroom). Check [Circle’s Stellar Testnet issuer](https://developers.circle.com/stablecoins/usdc-contract-addresses) before updating the payment display.
+The app uses the [official USDC artwork](https://www.circle.com/pressroom). Circle asks for it at 32 px or larger, in its own blue, with the trademark line that is in every footer. [Licenses](web/licenses.txt) lists where the artwork, fonts and libraries come from. Check [Circle’s Stellar Testnet issuer](https://developers.circle.com/stablecoins/usdc-contract-addresses) before updating the payment display.
 
 ## Words in the interface
 
 Use you, your partner, customer, sale, set aside, target and deadline. Keep one menu on every page: How it works, Agreements, New agreement. The payment page has no menu, because customers open it.
 
-Run commands from the repository root with Node.js 22.13 or newer and pnpm. The repository includes all three contracts' WASM and SHA-256 files.
-
 ## Local checks
+
+Run commands from the repository root with Node.js 22.13 or newer and pnpm. The repository includes all three contracts' WASM and SHA-256 files.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -20,7 +20,7 @@ pnpm test
 cargo test --locked --workspace
 ```
 
-The Node tests use temporary SQLite databases, local XDR fixtures and loopback HTTP. The Rust tests use the Soroban test environment. Neither suite submits transactions. With dependencies cached, use `pnpm install --offline --frozen-lockfile` and `cargo test --locked --offline -p treasury`.
+The Node tests use temporary SQLite databases, local XDR fixtures and loopback HTTP. The Rust tests use the Soroban test environment. Neither suite submits transactions. With dependencies cached, use `pnpm install --offline --frozen-lockfile` and `cargo test --locked --offline --workspace`.
 
 ## Contract build
 
