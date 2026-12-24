@@ -1,7 +1,7 @@
 import { BusyError, ChainError, UnsureError, approved, circleIssuer, confirm, friendbot, namesSigned, operations, readAgreement, readLinks, sdk, submit, usdc, wallets } from './chain.js';
 import { assetLabel, escape, short } from './common.js';
 import { explorer, fmt, tx, units, when } from './picture.js';
-import { connect, contractCode, run, savedDeal, secretOf, walletFor } from './session.js';
+import { connect, contractCode, keepPending, pendingOn, run, savedDeal, secretOf, walletFor } from './session.js';
 
 const root = document.querySelector('#payment');
 const $ = selector => root.querySelector(selector);
@@ -18,9 +18,17 @@ function readBill() {
   return { id, bill:{ invoice, amount, payer, signature }, names:[link.get('f') ?? '', link.get('i') ?? ''], signed:link.get('t') ?? '' };
 }
 
+// A sent payment is remembered until its result is known, so a reload checks it instead of asking for the money again.
+const slot = (id, invoice) => id + '/' + invoice;
+function remember(key, sent) {
+  try { if (sent || pendingOn(key)) keepPending(key, sent); }
+  catch { /* This browser saves nothing. Paying still works. */ }
+}
+
 // Buyers see their own payment. Only the browser that runs the agreement sees the commission.
 // `waiting` is known right after paying. Opened again, the receipt can't tell when the partner got it.
 function receipt({ status, token }, sale, hash, [seller, item], waiting) {
+  remember(slot(sale.id, sale.invoice));
   const ours = secretOf(status.signer), card = sale.payer === status.seller;
   document.title = 'Receipt · Billet';
   page(`<h1>${sale.refunded ? card ? 'Marked as refunded' : 'Refunded' : 'Paid'}${seller ? (sale.refunded ? ' by ' : ' to ') + typed(seller) : ''}</h1>
@@ -65,7 +73,7 @@ async function open() {
     <dl class="facts">${seller ? `<dt>Invoice</dt><dd class="num">${bill.invoice}</dd>` : ''}<dt>Pay before</dt><dd>${when(status.deadline)}</dd>
       <dt>Seller</dt><dd><a class="num" href="${explorer('account', status.seller)}" target="_blank" rel="noopener">${escape(short(status.seller))}</a></dd>${source(seller, item)}
       <dt>Approved</dt><dd>By the seller, for this amount</dd><dt>USDC issuer</dt><dd class="num">${escape(short(token.assetIssuer))}</dd></dl>`);
-  const note = $('#message'), asset = usdc(token.assetIssuer);
+  const note = $('#message'), asset = usdc(token.assetIssuer), key = slot(id, bill.invoice), unclear = error => error instanceof UnsureError || error instanceof BusyError;
 
   async function pay(wallet) {
     if (!wallet) return;
@@ -87,29 +95,30 @@ async function open() {
     }
     note.textContent = 'Paying on Stellar. This usually takes 5 to 10 seconds.';
     let sent;
-    try { await submit(wallet, operations.pay(id, wallet.address, bill), [], signed => { sent = signed; }); await paidBy(sent.hash); }
+    try { await submit(wallet, operations.pay(id, wallet.address, bill), [], signed => { sent = signed; remember(key, sent); }); await paidBy(sent.hash); }
     catch (error) {
       // It may be paid after all, from another tab or before a reload. Then show the receipt.
       const now = await readAgreement(id, code, bill.invoice).catch(() => null);
       if (now?.sales[0]?.amount === bill.amount) return start();
-      unsettled(error, sent);
+      if (!sent || !unclear(error)) { remember(key); throw error; }
+      onlyCheck(sent);
+      throw new ChainError('Your payment was sent, but Stellar stopped answering before confirming it. It may have gone through. Check again before you pay another way.');
     }
   }
   // Once it's sent, only offer to check that payment. The contract takes each invoice once either way.
-  function unsettled(error, sent) {
-    if (!sent || !(error instanceof UnsureError || error instanceof BusyError)) throw error;
+  function onlyCheck(sent) {
     $('.pay-ways').innerHTML = '<button class="button primary" id="check">Check again</button>';
     $('#check').onclick = () => run(note, root, async () => {
       note.textContent = 'Checking with Stellar…';
       try { await confirm(sent); await paidBy(sent.hash); }
       catch (error) {
-        if (error instanceof UnsureError || error instanceof BusyError) throw new ChainError('Still no answer from Stellar. Try again in a moment.');
+        if (unclear(error)) throw new ChainError('Still no answer from Stellar. Try again in a moment.');
+        remember(key);
         await start();
         $('#message')?.classList.add('problem');
         $('#message')?.append(error.message);
       }
     });
-    throw new ChainError('Your payment was sent, but Stellar stopped answering before confirming it. It may have gone through. Check again before you pay another way.');
   }
   async function paidBy(hash) {
     // The payment is confirmed. Give a slow node a few seconds to show its record.
@@ -125,15 +134,17 @@ async function open() {
   }
   $('#tester')?.addEventListener('click', () => run(note, root, async () => pay(await walletFor(customer, note))));
   $('#own')?.addEventListener('click', () => run(note, root, async () => pay(await connect(note))));
+  if (pendingOn(key)) { onlyCheck(pendingOn(key)); $('#check').click(); }
 }
 
 async function start() {
   try { await open(); }
   catch (error) {
-    if (!(error instanceof ChainError)) console.error(error);
-    page(`<h1>${error instanceof BusyError ? 'This invoice didn’t load' : 'This link can’t be paid'}</h1><p class="lede">${escape(error instanceof ChainError ? error.message : 'Something went wrong. Refresh the page.')}</p>
-      <button class="button" id="retry">Try again</button>`);
-    $('#retry').onclick = () => location.reload();
+    const known = error instanceof ChainError;
+    if (!known) console.error(error);
+    page(`<h1>${error instanceof BusyError ? 'This invoice didn’t load' : 'This link can’t be paid'}</h1><p class="lede">${escape(known ? error.message : 'Something went wrong. Refresh the page.')}</p>
+      ${!known || error instanceof BusyError ? '<button class="button" id="retry">Try again</button>' : ''}`);
+    $('#retry')?.addEventListener('click', () => location.reload());
   }
 }
 window.addEventListener('hashchange', () => location.reload());
