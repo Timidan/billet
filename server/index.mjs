@@ -178,7 +178,10 @@ export function createApp(db, config, actions) {
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         return res.end(recorded());
       }
-      if (!path.startsWith('/api/')) return json({ error: 'Not found' }, 404);
+      if (!path.startsWith('/api/')) {
+        res.writeHead(404, { 'Content-Type':'text/html; charset=utf-8' });
+        return res.end(readFileSync(files.get('404.html')));
+      }
       if (!config) return json({ error: 'Run pnpm demo, then restart pnpm web to open your ledger.' }, 503);
       if (req.method === 'GET') {
         if (path.startsWith('/api/pay/')) {

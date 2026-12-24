@@ -80,4 +80,4 @@ The page linked from the home page and the footer works out a partner's commissi
 
 ## Static build
 
-`pnpm build` writes the whole site to `dist/`. All links are relative, so any file server can serve it at the top of a domain or in a subfolder.
+`pnpm build` writes the whole site to `dist/`. Its links are relative, so any file server can serve it at the top of a domain or in a subfolder. Only `404.html`, the page for a wrong address, expects the top of a domain.

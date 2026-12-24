@@ -179,12 +179,11 @@ function checkout(i) {
 async function refresh() {
   try {
     const res = await fetch('api/pay/' + encodeURIComponent(new URLSearchParams(location.search).get('to')) + '.json');
+    // A plain file host answers a wrong address with a page, not JSON.
+    if (res.status === 404) return notice.textContent = 'Invoice not found. Check the link with the sender.';
     const row = await res.json();
     if (busy) return;
-    if (!res.ok) {
-      if (res.status === 404) return notice.textContent = 'Invoice not found. Check the link with the sender.';
-      throw new Error(row.error);
-    }
+    if (!res.ok) throw new Error(row.error);
     const next = JSON.stringify(row);
     if (next !== last) {
       render(row);

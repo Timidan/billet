@@ -1,5 +1,6 @@
 // Writes the whole site to dist/, with the recorded data saved as files.
-// Every link is relative, so it works from any plain file server or subfolder.
+// Links are relative, so it works from any plain file server or subfolder. Only
+// 404.html, which can show up at any address, expects the top of a domain.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
