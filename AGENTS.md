@@ -72,6 +72,14 @@ If a payment loses its RPC response, click **Reconcile** before retrying. Billet
 ## Verification
 
 ```sh
+pnpm verify:agreements
+```
+
+This checks the six recorded agreements against Stellar's history. Add `--offline` to check only the saved copies.
+
+For Fixed splits, run `pnpm demo` first. Then:
+
+```sh
 pnpm verify
 pnpm verify --offline
 ```

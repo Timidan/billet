@@ -85,7 +85,7 @@ Those six use test USDC that Billet makes. In [an agreement in Circle's own test
 | [web/chain.js](web/chain.js) | Everything the agreement pages ask of Stellar |
 | [web/commission.js](web/commission.js) | The money rule again, in JavaScript |
 | [scripts/agreements.mjs](scripts/agreements.mjs) | Records the Testnet runs above. [server/agreements.mjs](server/agreements.mjs) checks them |
-| contracts/treasury, web/splits, web/invoice and the rest of server | [Fixed splits](docs/fixed-splits.md), the first version of Billet, from 17 December: one contract with a deposit address for each of 1,000 sample invoices, and real Testnet payments |
+| contracts/treasury, `web/splits.*`, `web/invoice.*` and the rest of server | [Fixed splits](docs/fixed-splits.md), the first version of Billet, from 17 December: one contract with a deposit address for each of 1,000 sample invoices, and real Testnet payments |
 
 ## Test
 
