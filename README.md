@@ -4,6 +4,8 @@ Partner bonuses that fund themselves.
 
 **Try it: [billet-app.vercel.app](https://billet-app.vercel.app)**
 
+**Watch it: [51-second film](https://youtu.be/uqEvIjmpaWU)**
+
 Billet is for software sellers who pay sales partners. The partner earns a commission on every sale. When sales reach a target, a higher rate covers the earlier sales too. Billet sets that bonus aside as you sell, so it's there when they earn it. Payments are in USDC on Stellar.
 
 Companies already pay partners this way. [Pixomi AI](https://pixomi.ai/affiliate-program/), [HostArmada](https://hostarmada.com/terms-of-service/affiliate-program/) and [GreenGeeks](https://www.greengeeks.com/legal/atoc) raise the pay on the month's earlier sales when a partner reaches a target. None of those pages says how the extra money is kept ready. None of the three uses Billet.
@@ -66,6 +68,7 @@ Those six use test USDC that Billet makes. In [an agreement in Circle's own test
 ## Limits
 
 - Testnet only, with test money. The contracts have not been audited.
+- The contract takes no fee yet. On Mainnet, the seller would pay 2% of each commission, taken by the contract when it pays the partner.
 - A commission already paid is not clawed back after a refund. Later sales make it up.
 - A commission is paid with the sale. Pixomi AI, HostArmada and GreenGeeks wait at least 15 days, so refunds can be taken off first. If you offer refunds, take the payment your usual way and [record the sale](docs/agreements.md#refunds) once your refund window closes.
 - Rates are percentages of the sales total. [HostArmada](https://www.hostarmada.com/blog/hostarmada-affiliate-program-earn-up-to-250-per-sale/) and GreenGeeks pay a fixed amount for each sale, which Billet doesn't do yet.
