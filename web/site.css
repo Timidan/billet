@@ -198,7 +198,8 @@ dialog .row { margin-top:20px }
 }
 @media(max-width:480px) { #targets:empty { min-height:125px } }
 /* The rate wraps here once the font arrives, so give it its own line from the start. */
-@media(max-width:400px) { .terms>.line:first-child .field { flex-basis:100% } }
+@media(max-width:400px) { .terms>.line:first-child .field { flex-basis:100% } #story.replay { min-height:7.5em } }
+@media(max-width:340px) { #story.replay { min-height:9em } }
 @media(max-width:740px) {
   .hero { padding-top:18px }
   .intro,.why { display:block }

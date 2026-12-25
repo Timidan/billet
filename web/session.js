@@ -102,6 +102,8 @@ export function ask(title, lines, action, fields = []) {
     <div class="row">${action ? `<button class="button primary" value="yes">${escape(action)}</button>` : ''}<button class="button" value="">${action ? 'Cancel' : 'Close'}</button></div></form>`;
   // The second half of a double-click must not answer before anyone has read this.
   dialog.onclick = event => { if (event.detail > 1) event.preventDefault(); };
+  // Nor must a held Enter key.
+  dialog.onkeydown = event => { if (event.repeat && event.key === 'Enter') event.preventDefault(); };
   document.body.append(dialog);
   dialog.showModal();
   return new Promise(done => { dialog.onclose = () => {

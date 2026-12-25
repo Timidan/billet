@@ -38,7 +38,7 @@ function next(status) {
   const due = level.min - status.sales;
   const pays = sell(status.levels, status, due).partner_total - status.partner_total;
   // After a refund, the partner can already have more than the next target pays.
-  return [`${fmt(due)} USDC to go to ${percent(level.bps)}.`, !pays ? `${who.partner} already got the commission for those sales.` : `The sale that gets there pays ${lower(who.partner)} ${fmt(pays)} USDC.${status.held ? ` ${fmt(status.held)} is already set aside.` : ''}`];
+  return [`${fmt(due)} USDC to go to ${percent(level.bps)}.`, !pays ? `${who.partner} already got the commission for those sales.` : `The sale that gets there pays ${lower(who.partner)} ${fmt(pays)} USDC.${status.held ? ` ${fmt(status.held)} is already set aside.` : status.sales ? ' That sale would cover it, so nothing is set aside yet.' : ''}`];
 }
 
 function table(rows) {
@@ -88,6 +88,14 @@ async function showRecorded(name) {
   $('#replay').onclick = play;
   $('#csv').onclick = () => download(steps.map(row), deal.id);
   play();
+}
+
+// Said on the button itself, so nothing on the page moves.
+async function waiting(button, work) {
+  const label = button.textContent;
+  button.style.minWidth = `${button.getBoundingClientRect().width}px`;
+  button.textContent = 'Wait…';
+  try { return await work(); } finally { button.textContent = label; }
 }
 
 /* A live agreement, read from the contract. */
@@ -246,10 +254,10 @@ async function showLive(id) {
       await enough(wallet.address, value);
       await pay(wallet, value, note);
     },
-    async card(note) {
+    async card(note, _, button) {
       const value = amount();
       // A sale since the page last looked would change what this dialog promises.
-      show(await readAgreement(id, hash));
+      await waiting(button, async () => show(await readAgreement(id, hash)));
       // It may have closed, or have a new approval key. Then the page has no form and says why.
       if (!$('#amount')) return;
       const { status } = deal;
@@ -267,7 +275,7 @@ async function showLive(id) {
       const url = new URL('pay.html', location.href);
       url.hash = new URLSearchParams({ c:id, n:made.invoice, a:decimal(value), s:made.signature,
         ...names.some(Boolean) && { f:names[0], i:names[1], t:signNames(secretOf(deal.status.signer), id, made.invoice, names) } });
-      $('#made').innerHTML = `<div class="box"><label for="url">Payment link for ${fmt(value)} USDC</label><input id="url" readonly value="${escape(url.href)}">
+      $('#made').innerHTML = `<div class="box"><label for="url">Payment link for ${fmt(value)} USDC${trial() ? '. Only this browser can pay a test link.' : ''}</label><input id="url" readonly value="${escape(url.href)}">
         <div class="row"><button class="button" id="copy">Copy link</button><a class="button" href="${escape(url.href)}" target="_blank">Open it</a>${trial() || /^(localhost|127\.)/.test(location.hostname) ? '' : '<button class="link" id="qr">Show QR code</button>'}</div><div id="code"></div></div>`;
       $('#copy').onclick = event => copy(event.target, url.href);
       // A phone can't pay a test agreement's link or open this computer's own address, so then there is no code to scan.
@@ -277,10 +285,10 @@ async function showLive(id) {
       for (const field of ['#amount', '#item']) $(field).defaultValue = $(field).value;
       $('#made').scrollIntoView({ block:'nearest' });
     },
-    async refund(note, invoice) {
+    async refund(note, invoice, button) {
       const sale = deal.sales.find(s => s.invoice === Number(invoice)), { seller } = deal.status;
       const card = sale.payer === seller, cost = card ? 0n : sale.amount;
-      if (cost) await enough(seller, cost);
+      if (cost) await waiting(button, () => enough(seller, cost));
       const yes = await ask(`Refund sale ${invoice}`, [card ? 'You took this sale outside Billet, so refund the customer there. Your wallet pays nothing here.' :
         `${fmt(cost)} USDC leaves your wallet and goes back to the customer.`,
         `Your partner keeps the ${fmt(sale.partner)} they earned. Their next commission makes up for it, but only if there are more sales.`], card ? 'Take it off the total' : `Refund ${fmt(cost)} USDC`);
@@ -398,7 +406,7 @@ async function showLive(id) {
   document.addEventListener('visibilitychange', catchUp);
   setInterval(catchUp, 10_000);
   const left = deal.status.deadline * 1000 - Date.now() + 6000;
-  if (left > 0 && left < 2 ** 31) setTimeout(() => { if (!isWorking()) { latest = null; render(); } }, left);
+  if (left > 0 && left < 2 ** 31) setTimeout(function end() { if (isWorking()) return setTimeout(end, 2000); latest = null; render(); }, left);
 }
 
 try {
